@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lecteur Audiophile</string>
+    <string name="ouvrir_avec">Lire avec Lecteur Audiophile</string>
+    <string name="canal_lecture">Lecture en cours</string>
+    <string name="canal_lecture_description">Commandes de lecture et morceau en cours</string>
+</resources>

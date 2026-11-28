@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["core", "ffsys", "uniffi-bindgen"]
+
+[workspace.package]
+# Identique à versionName / versionCode de android/app/build.gradle.kts.
+version = "3.2.0"
+edition = "2021"
+license = "LGPL-2.1-or-later"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# uniffi convertit les paniques en exceptions Kotlin : on garde le déroulement.
+panic = "unwind"
+# Conserver la table des symboles : uniffi y lit ses métadonnées pour générer
+# les liaisons Kotlin. Gradle supprime le reste à l'empaquetage de l'APK.
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 1

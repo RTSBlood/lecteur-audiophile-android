@@ -1,0 +1,79 @@
+package fr.audiophile.lecteur.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import fr.audiophile.lecteur.Francais
+import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.playback.PlaybackService
+import fr.audiophile.lecteur.ui.theme.LecteurTheme
+
+/** Fichier ouvert via « Ouvrir avec » : le descripteur reste ouvert pendant la lecture. */
+object FichierExterne {
+    var descripteur: ParcelFileDescriptor? = null
+}
+
+class MainActivity : ComponentActivity() {
+    private var controleur: ListenableFuture<MediaController>? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(Francais.wrap(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent {
+            LecteurTheme(sombre = true) {
+                Racine()
+            }
+        }
+        traiterIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        traiterIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // La connexion d'un contrôleur démarre le service et sa MediaSession.
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controleur = MediaController.Builder(this, token).buildAsync()
+    }
+
+    override fun onStop() {
+        controleur?.let { MediaController.releaseFuture(it) }
+        controleur = null
+        Moteur.lancer { saveSession() }
+        super.onStop()
+    }
+
+    private fun traiterIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        when (uri.scheme) {
+            "file" -> uri.path?.let { p -> Moteur.lancer { playFile(p) } }
+            "content" -> {
+                val pfd = try {
+                    contentResolver.openFileDescriptor(uri, "r")
+                } catch (e: Exception) {
+                    Moteur.signalerErreur("Impossible d'ouvrir ce fichier : ${e.message}")
+                    null
+                } ?: return
+                FichierExterne.descripteur?.close()
+                FichierExterne.descripteur = pfd
+                Moteur.lancer { playFile("/proc/self/fd/${pfd.fd}") }
+            }
+        }
+    }
+}

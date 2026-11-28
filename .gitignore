@@ -1,0 +1,17 @@
+/target
+/third_party/ffmpeg/
+/third_party/src/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+/android/app/src/main/java/fr/audiophile/lecteur/core/
+/android/.idea/
+/android/.gradle-dist/
+*.iml
+
+# L'APK est publié dans les releases GitHub, pas dans le dépôt.
+*.apk
+# Consignes de travail internes, sans utilité pour le projet.
+/PROMPT-*.md

@@ -1,0 +1,14 @@
+[package]
+name = "ffsys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "ffmpeg"
+build = "build.rs"
+description = "Liaisons FFI brutes vers FFmpeg (libavformat, libavcodec, libavutil, libswresample) générées par bindgen."
+
+[dependencies]
+libc = "0.2"
+
+[build-dependencies]
+bindgen = "0.70"
