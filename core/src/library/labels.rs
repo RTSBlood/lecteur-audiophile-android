@@ -34,7 +34,7 @@ pub fn khz_label(rate: u32) -> String {
     if (k - k.round()).abs() < 1e-6 {
         format!("{} kHz", k.round() as u64)
     } else {
-        format!("{:.1} kHz", k).replace('.', ",")
+        crate::i18n::dec(format!("{:.1} kHz", k))
     }
 }
 
@@ -47,7 +47,7 @@ pub fn format_summary(codec: &str, bits: u32, rate: u32, bitrate_kbps: u32, loss
         return format!(
             "{} · {codec} · {} MHz",
             tier.label(),
-            format!("{:.1}", rate as f64 / 1e6).replace('.', ",")
+            crate::i18n::dec(format!("{:.1}", rate as f64 / 1e6))
         );
     }
     match tier {
@@ -64,8 +64,8 @@ pub fn format_summary(codec: &str, bits: u32, rate: u32, bitrate_kbps: u32, loss
         _ => {
             let mut tech = codec.to_string();
             match (bits > 1, rate > 0) {
-                (true, true) => tech.push_str(&format!(" {bits} bits / {}", khz_label(rate))),
-                (true, false) => tech.push_str(&format!(" {bits} bits")),
+                (true, true) => tech.push_str(&format!(" {} / {}", crate::i18n::tf("bits", &[&bits]), khz_label(rate))),
+                (true, false) => tech.push_str(&format!(" {}", crate::i18n::tf("bits", &[&bits]))),
                 (false, true) => tech.push_str(&format!(" {}", khz_label(rate))),
                 (false, false) => {}
             }
@@ -81,6 +81,7 @@ mod tests {
 
     #[test]
     fn resume_du_format_selon_la_regle() {
+        crate::i18n::set_language("fr");
         assert_eq!(format_summary("FLAC", 24, 96_000, 2800, true, false), "Hi-Res Lossless · FLAC 24 bits / 96 kHz");
         assert_eq!(format_summary("FLAC", 24, 48_000, 1500, true, false), "Lossless · FLAC 24 bits / 48 kHz");
         assert_eq!(format_summary("ALAC", 16, 96_000, 1500, true, false), "Lossless · ALAC 16 bits / 96 kHz");

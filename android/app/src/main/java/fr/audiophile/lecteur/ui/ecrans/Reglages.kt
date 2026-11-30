@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.trn
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,7 +63,6 @@ import fr.audiophile.lecteur.ui.accesCompletAccorde
 import fr.audiophile.lecteur.ui.cheminDepuisArbre
 import fr.audiophile.lecteur.ui.components.CachePochettes
 import fr.audiophile.lecteur.ui.components.LocalNav
-import fr.audiophile.lecteur.ui.components.pluriel
 import fr.audiophile.lecteur.ui.lecture.frequencesAnnoncees
 import fr.audiophile.lecteur.ui.lecture.frequencesEcran
 import fr.audiophile.lecteur.ui.lecture.modePourCadence
@@ -138,7 +140,7 @@ fun <T> LigneChoix(titre: String, options: List<Pair<T, String>>, actuel: T, onC
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { ouvert = false }) { Text("Fermer") } },
+            confirmButton = { TextButton(onClick = { ouvert = false }) { Text(tr(R.string.close)) } },
         )
     }
 }
@@ -162,7 +164,7 @@ fun LigneCurseur(
     }
 }
 
-private fun db(v: Float) = String.format(Locale.FRANCE, "%+.1f dB", v)
+private fun db(v: Float) = String.format(Locale.getDefault(), "%+.1f dB", v)
 
 @Composable
 fun EcranReglages() {
@@ -209,17 +211,17 @@ fun EcranReglages() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        BarreRetour("Réglages")
+        BarreRetour(tr(R.string.settings))
         val r = s ?: return@Column
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             // ---------------- Bibliothèque ----------------
-            item { TitreSection("Bibliothèque") }
+            item { TitreSection(tr(R.string.library)) }
             items(dossiers) { d ->
                 Row(Modifier.padding(start = MargeEcran), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(12.dp))
                     Text(d, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    IconButton(onClick = { enregistrerDossiers(dossiers - d) }) { Icon(Icons.Rounded.Close, "Retirer ce dossier") }
+                    IconButton(onClick = { enregistrerDossiers(dossiers - d) }) { Icon(Icons.Rounded.Close, tr(R.string.remove_this_folder)) }
                 }
             }
             item {
@@ -227,32 +229,32 @@ fun EcranReglages() {
                     OutlinedButton(onClick = { ajoutDossier.launch(null) }) {
                         Icon(Icons.Rounded.CreateNewFolder, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Ajouter un dossier")
+                        Text(tr(R.string.add_folder))
                     }
                 }
             }
             item {
                 val a = analyse
                 val etat = when (a) {
-                    is EtatAnalyse.EnCours -> "Analyse en cours : ${a.fait} / ${a.total}"
-                    is EtatAnalyse.Terminee -> "Dernière analyse : ${a.resume.added} ajoutés, ${a.resume.updated} mis à jour, " +
-                        "${a.resume.removed} supprimés (${a.resume.total} au total)"
+                    is EtatAnalyse.EnCours -> tr(R.string.scan_running, a.fait, a.total)
+                    is EtatAnalyse.Terminee ->
+                        tr(R.string.scan_last, a.resume.added, a.resume.updated, a.resume.removed, a.resume.total)
                     EtatAnalyse.Inactive -> null
                 }
-                LigneLien("Rechercher les nouveaux morceaux", etat) { Moteur.lancer { startScan(false) } }
-                LigneLien("Réanalyser toute la bibliothèque", "Relit les étiquettes de tous les fichiers") { Moteur.lancer { startScan(true) } }
+                LigneLien(tr(R.string.scan_new), etat) { Moteur.lancer { startScan(false) } }
+                LigneLien(tr(R.string.rescan_all), tr(R.string.rescan_all_desc)) { Moteur.lancer { startScan(true) } }
                 if (a is EtatAnalyse.EnCours) {
-                    LigneLien("Interrompre l'analyse", null) { Moteur.lancer { cancelScan() } }
+                    LigneLien(tr(R.string.scan_stop), null) { Moteur.lancer { cancelScan() } }
                 }
                 if (!accesCompletAccorde()) {
                     LigneLien(
-                        "Accès à tous les fichiers",
-                        "Nécessaire pour lire les fichiers .lrc et .cue sur Android 11 et plus",
+                        tr(R.string.all_files_access),
+                        tr(R.string.all_files_access_desc),
                     ) { ctx.startActivity(intentionAccesComplet(ctx)) }
                 }
-                LigneLien("Dossier de paroles", dossierParoles ?: "Aucun (paroles à côté des fichiers)") { choixParoles.launch(null) }
+                LigneLien(tr(R.string.lyrics_folder), dossierParoles ?: tr(R.string.lyrics_folder_none)) { choixParoles.launch(null) }
                 if (dossierParoles != null) {
-                    LigneLien("Ne plus utiliser de dossier de paroles", null) {
+                    LigneLien(tr(R.string.lyrics_folder_clear), null) {
                         dossierParoles = null
                         Moteur.lancer { setLyricsFolder(null) }
                     }
@@ -260,53 +262,50 @@ fun EcranReglages() {
             }
 
             // ---------------- Lecture ----------------
-            item { HorizontalDivider(); TitreSection("Lecture") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.playback)) }
             item {
                 LigneChoix(
-                    "En touchant un morceau",
+                    tr(R.string.tap_action),
                     listOf(
-                        TapAction.MORCEAU_SEUL to "Lire uniquement ce morceau",
-                        TapAction.SUITE_DE_LA_LISTE to "Lire ce morceau puis la suite de la liste",
+                        TapAction.MORCEAU_SEUL to tr(R.string.tap_only),
+                        TapAction.SUITE_DE_LA_LISTE to tr(R.string.tap_rest),
                     ),
                     r.tapAction,
                 ) { v -> maj { it.copy(tapAction = v) } }
                 Text(
-                    "S'applique aux titres, favoris, résultats de recherche et à l'accueil. Dans un album, une playlist, " +
-                        "un dossier, un genre ou chez un artiste, la lecture se poursuit toujours avec la suite.",
+                    tr(R.string.tap_action_desc),
                     Modifier.padding(horizontal = MargeEcran),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                LigneInterrupteur("Lecture sans blanc", "Enchaîne les morceaux sans silence (albums live, classique)", r.gapless) { v ->
+                LigneInterrupteur(tr(R.string.gapless), tr(R.string.gapless_desc), r.gapless) { v ->
                     maj { it.copy(gapless = v) }
                 }
                 LigneCurseur(
-                    "Fondu enchaîné",
+                    tr(R.string.crossfade),
                     r.crossfadeMs.toFloat() / 1000f,
                     0f..12f,
                     11,
-                    { if (it < 0.5f) "Désactivé" else "${it.roundToInt()} s" },
+                    { if (it < 0.5f) tr(R.string.disabled) else "${it.roundToInt()} s" },
                 ) { v -> maj { it.copy(crossfadeMs = (v.roundToInt() * 1000).toUInt()) } }
-                LigneInterrupteur("Pas de fondu au sein d'un album", "Conserve les transitions voulues par l'artiste", r.crossfadeSkipAlbums) { v ->
+                LigneInterrupteur(tr(R.string.crossfade_skip_albums), tr(R.string.crossfade_skip_albums_desc), r.crossfadeSkipAlbums) { v ->
                     maj { it.copy(crossfadeSkipAlbums = v) }
                 }
-                LigneInterrupteur("Fondu à la pause et à la reprise", "Évite les claquements", r.fadeOnPause) { v ->
+                LigneInterrupteur(tr(R.string.fade_on_pause), tr(R.string.fade_on_pause_desc), r.fadeOnPause) { v ->
                     maj { it.copy(fadeOnPause = v) }
                 }
                 LigneCurseur(
-                    "Compensation de latence",
+                    tr(R.string.latency_comp),
                     r.latencyCompensationMs.toFloat(),
                     -200f..500f,
                     69,
                     { v ->
                         val ms = (v / 10f).roundToInt() * 10
-                        if (ms == 0) "Aucune" else String.format(Locale.FRANCE, "%+d ms", ms)
+                        if (ms == 0) tr(R.string.none_f) else String.format(Locale.getDefault(), "%+d ms", ms)
                     },
                 ) { v -> maj { it.copy(latencyCompensationMs = (v / 10f).roundToInt() * 10) } }
                 Text(
-                    "Décale la barre de progression et les paroles si le son sort plus tard (valeur positive) ou plus tôt " +
-                        "que ce que mesure le système, par exemple avec certains casques Bluetooth ou l'audio spatial. " +
-                        "Laissez « Aucune » si les paroles sont synchronisées. La latence mesurée figure dans le trajet du signal.",
+                    tr(R.string.latency_comp_desc),
                     Modifier.padding(horizontal = MargeEcran),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -314,82 +313,82 @@ fun EcranReglages() {
             }
 
             // ---------------- Volume ----------------
-            item { HorizontalDivider(); TitreSection("Normalisation du volume") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.volume_normalization)) }
             item {
                 LigneChoix(
                     "ReplayGain",
                     listOf(
-                        ReplayGainMode.DESACTIVE to "Désactivé",
-                        ReplayGainMode.PISTE to "Par morceau",
-                        ReplayGainMode.ALBUM to "Par album",
-                        ReplayGainMode.AUTO to "Automatique (album si lu dans l'ordre)",
+                        ReplayGainMode.DESACTIVE to tr(R.string.disabled),
+                        ReplayGainMode.PISTE to tr(R.string.rg_track),
+                        ReplayGainMode.ALBUM to tr(R.string.rg_album),
+                        ReplayGainMode.AUTO to tr(R.string.rg_auto),
                     ),
                     r.replaygainMode,
                 ) { v -> maj { it.copy(replaygainMode = v) } }
-                LigneCurseur("Préamplification", r.replaygainPreampDb, -15f..15f, 59, ::db) { v ->
+                LigneCurseur(tr(R.string.preamp), r.replaygainPreampDb, -15f..15f, 59, ::db) { v ->
                     maj { it.copy(replaygainPreampDb = v) }
                 }
-                LigneCurseur("Gain des morceaux sans étiquette", r.replaygainFallbackDb, -15f..0f, 29, ::db) { v ->
+                LigneCurseur(tr(R.string.rg_fallback), r.replaygainFallbackDb, -15f..0f, 29, ::db) { v ->
                     maj { it.copy(replaygainFallbackDb = v) }
                 }
-                LigneInterrupteur("Prévention de l'écrêtage", "Limite le gain selon la crête mesurée", r.replaygainClipProtection) { v ->
+                LigneInterrupteur(tr(R.string.rg_clip), tr(R.string.rg_clip_desc), r.replaygainClipProtection) { v ->
                     maj { it.copy(replaygainClipProtection = v) }
                 }
             }
 
             // ---------------- Égaliseur et casque ----------------
-            item { HorizontalDivider(); TitreSection("Égaliseur et casque") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.eq_and_headphones)) }
             item {
-                LigneLien("Égaliseur paramétrique", if (r.eqEnabled) "Activé · ${r.eqPreset}" else "Désactivé") {
+                LigneLien(tr(R.string.parametric_eq), if (r.eqEnabled) tr(R.string.eq_enabled_with, nomPrereglage(r.eqPreset)) else tr(R.string.disabled)) {
                     nav.navigate(Routes.EGALISEUR)
                 }
                 LigneChoix(
-                    "Crossfeed (casque)",
+                    tr(R.string.crossfeed),
                     listOf(
-                        CrossfeedLevel.DESACTIVE to "Désactivé",
-                        CrossfeedLevel.LEGER to "Léger",
-                        CrossfeedLevel.MOYEN to "Moyen",
-                        CrossfeedLevel.FORT to "Fort",
+                        CrossfeedLevel.DESACTIVE to tr(R.string.disabled),
+                        CrossfeedLevel.LEGER to tr(R.string.cf_light),
+                        CrossfeedLevel.MOYEN to tr(R.string.cf_medium),
+                        CrossfeedLevel.FORT to tr(R.string.cf_strong),
                     ),
                     r.crossfeed,
                 ) { v -> maj { it.copy(crossfeed = v) } }
                 LigneInterrupteur(
-                    "Virtualisation binaurale",
-                    "Restitue le 5.1, 7.1 et Dolby Atmos au casque lorsque l'audio spatial d'Android est indisponible",
+                    tr(R.string.binaural),
+                    tr(R.string.binaural_desc),
                     r.headphoneVirtualizer,
                 ) { v -> maj { it.copy(headphoneVirtualizer = v) } }
                 LigneInterrupteur(
-                    "Limiteur anti-saturation",
-                    "N'agit que si l'égaliseur ou le gain dépassent 0 dBFS",
+                    tr(R.string.limiter),
+                    tr(R.string.limiter_desc),
                     r.limiter,
                 ) { v -> maj { it.copy(limiter = v) } }
             }
 
             // ---------------- Son immersif ----------------
-            item { HorizontalDivider(); TitreSection("Son immersif et Dolby") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.immersive_dolby)) }
             item {
                 val c = caps
                 val spatial = when {
                     c == null -> null
-                    !c.spatializerAvailable -> "Non pris en charge par cet appareil"
-                    !c.spatializerEnabled -> "Disponible, désactivé dans les réglages Android"
-                    c.headTracking -> "Actif, avec suivi des mouvements de la tête"
-                    else -> "Actif"
+                    !c.spatializerAvailable -> tr(R.string.spatial_unsupported)
+                    !c.spatializerEnabled -> tr(R.string.spatial_disabled)
+                    c.headTracking -> tr(R.string.spatial_head_tracking)
+                    else -> tr(R.string.active)
                 }
-                LigneInterrupteur("Audio spatial Android", spatial, r.spatialAudio) { v -> maj { it.copy(spatialAudio = v) } }
+                LigneInterrupteur(tr(R.string.spatial_audio), spatial, r.spatialAudio) { v -> maj { it.copy(spatialAudio = v) } }
                 val dolby = c?.hwDecoders?.map { it.mime.removePrefix("audio/").uppercase() }?.distinct()?.joinToString(", ")
                 LigneInterrupteur(
-                    "Décodage Dolby matériel",
-                    if (dolby.isNullOrEmpty()) "Aucun décodeur matériel détecté : décodage logiciel" else "Décodeurs détectés : $dolby",
+                    tr(R.string.hw_dolby),
+                    if (dolby.isNullOrEmpty()) tr(R.string.hw_dolby_none) else tr(R.string.hw_dolby_found, dolby),
                     r.preferHwDolby,
                 ) { v -> maj { it.copy(preferHwDolby = v) } }
                 val pt = c?.passthroughFormats?.joinToString(", ") { it.uppercase() }
                 LigneInterrupteur(
-                    "Passthrough HDMI / USB",
+                    tr(R.string.passthrough),
                     when {
-                        Build.VERSION.SDK_INT < 34 -> "Nécessite Android 14"
-                        pt.isNullOrEmpty() -> "Envoie le flux Dolby/DTS à l'amplificateur. Aucun format accepté par la sortie actuelle"
-                        else -> "Formats acceptés par la sortie : $pt"
+                        Build.VERSION.SDK_INT < 34 -> tr(R.string.requires_android14)
+                        pt.isNullOrEmpty() -> tr(R.string.passthrough_none)
+                        else -> tr(R.string.passthrough_formats, pt)
                     },
                     r.passthrough,
                     actif = Build.VERSION.SDK_INT >= 34,
@@ -397,54 +396,53 @@ fun EcranReglages() {
             }
 
             // ---------------- Haute résolution ----------------
-            item { HorizontalDivider(); TitreSection("Haute résolution") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.smart_high_res)) }
             item {
                 Text(
-                    "Chaque morceau est envoyé à sa fréquence et à sa résolution d'origine. L'application ne rééchantillonne " +
-                        "que si la sortie refuse cette fréquence ; l'inspecteur du trajet du signal indique où a lieu une éventuelle conversion.",
+                    tr(R.string.hires_desc),
                     Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 LigneChoix(
-                    "Fréquence d'échantillonnage maximale",
-                    listOf(0u to "Aucune limite (fréquence native)", 48000u to "48 kHz", 96000u to "96 kHz", 192000u to "192 kHz", 384000u to "384 kHz"),
+                    tr(R.string.max_rate),
+                    listOf(0u to tr(R.string.no_limit), 48000u to "48 kHz", 96000u to "96 kHz", 192000u to "192 kHz", 384000u to "384 kHz"),
                     r.maxSampleRate,
                 ) { v -> maj { it.copy(maxSampleRate = v) } }
                 LigneChoix(
-                    "Fréquence de sortie",
+                    tr(R.string.output_rate),
                     listOf(
-                        0u to "Native (fréquence de chaque morceau)",
-                        44100u to "44,1 kHz fixe",
-                        48000u to "48 kHz fixe",
-                        88200u to "88,2 kHz fixe",
-                        96000u to "96 kHz fixe",
-                        176400u to "176,4 kHz fixe",
-                        192000u to "192 kHz fixe",
+                        0u to tr(R.string.native_rate),
+                        44100u to tr(R.string.fixed_44),
+                        48000u to tr(R.string.fixed_48),
+                        88200u to tr(R.string.fixed_88),
+                        96000u to tr(R.string.fixed_96),
+                        176400u to tr(R.string.fixed_176),
+                        192000u to tr(R.string.fixed_192),
                     ),
                     r.fixedSampleRate,
                 ) { v -> maj { it.copy(fixedSampleRate = v) } }
                 LigneChoix(
-                    "Lecture DSD",
-                    listOf(DsdMode.PCM to "Conversion PCM haute résolution", DsdMode.DOP to "DSD natif (DoP) vers DAC USB"),
+                    tr(R.string.dsd_playback),
+                    listOf(DsdMode.PCM to tr(R.string.dsd_pcm), DsdMode.DOP to tr(R.string.dsd_dop)),
                     r.dsdMode,
                 ) { v -> maj { it.copy(dsdMode = v) } }
                 LigneInterrupteur(
-                    "Mode bit-perfect USB",
-                    if (Build.VERSION.SDK_INT >= 34) "Contourne le mixeur Android vers un DAC USB (Android 14+)" else "Nécessite Android 14",
+                    tr(R.string.usb_bitperfect),
+                    if (Build.VERSION.SDK_INT >= 34) tr(R.string.usb_bitperfect_desc) else tr(R.string.requires_android14),
                     r.bitPerfectUsb,
                     actif = Build.VERSION.SDK_INT >= 34,
                 ) { v -> maj { it.copy(bitPerfectUsb = v) } }
                 LigneInterrupteur(
-                    "Mode exclusif (MMAP)",
-                    "Accès direct au matériel, sans mixeur, lorsque le pilote le permet (fréquence imposée par le matériel)",
+                    tr(R.string.exclusive_mode),
+                    tr(R.string.exclusive_mode_desc),
                     r.exclusiveMode,
                 ) { v -> maj { it.copy(exclusiveMode = v) } }
                 caps?.let { c ->
                     Text(
-                        "Sortie actuelle : ${c.outputName}" +
-                            (if (c.maxSampleRate > 0u) " · jusqu'à ${c.maxSampleRate / 1000u} kHz" else "") +
-                            " · ${c.maxChannels} canaux",
+                        tr(R.string.current_output, c.outputName) +
+                            (if (c.maxSampleRate > 0u) tr(R.string.output_up_to, c.maxSampleRate / 1000u) else "") +
+                            tr(R.string.output_channels, c.maxChannels),
                         Modifier.padding(horizontal = MargeEcran, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -454,60 +452,55 @@ fun EcranReglages() {
 
             // ---------------- Affichage et mode OLED ----------------
             affichage?.let { a ->
-                item { HorizontalDivider(); TitreSection("Affichage") }
+                item { HorizontalDivider(); TitreSection(tr(R.string.display)) }
                 item {
                     LigneInterrupteur(
-                        "Plein écran",
-                        "Masque la barre d'état et la barre de navigation dans toute l'application. " +
-                            "Balayer depuis un bord de l'écran les fait réapparaître un instant.",
+                        tr(R.string.full_screen),
+                        tr(R.string.full_screen_desc),
                         a.fullScreen,
                     ) { v -> Moteur.majAffichage { it.copy(fullScreen = v) } }
                 }
-                item { HorizontalDivider(); TitreSection("Mode OLED") }
+                item { HorizontalDivider(); TitreSection(tr(R.string.oled_mode)) }
                 item {
                     Text(
-                        "Écran de lecture minimal sur fond noir, à ouvrir depuis le lecteur. Il reste allumé " +
-                            "pendant la lecture, et 5 minutes après une pause.",
+                        tr(R.string.oled_desc),
                         Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     LigneInterrupteur(
-                        "Afficher la pochette",
-                        "Réduite et atténuée. Une image allume beaucoup de pixels : désactivée, la batterie dure plus longtemps.",
+                        tr(R.string.oled_artwork),
+                        tr(R.string.oled_artwork_desc),
                         a.oledArtwork,
                     ) { v -> Moteur.majAffichage { it.copy(oledArtwork = v) } }
-                    LigneInterrupteur("Afficher les paroles", "Ligne en cours des paroles synchronisées", a.oledLyrics) { v ->
+                    LigneInterrupteur(tr(R.string.show_lyrics), tr(R.string.oled_lyrics_desc), a.oledLyrics) { v ->
                         Moteur.majAffichage { it.copy(oledLyrics = v) }
                     }
-                    LigneInterrupteur("Afficher l'heure", null, a.oledClock) { v ->
+                    LigneInterrupteur(tr(R.string.oled_clock), null, a.oledClock) { v ->
                         Moteur.majAffichage { it.copy(oledClock = v) }
                     }
                     LigneInterrupteur(
-                        "Se déplacer dans la barre de progression",
-                        "Toucher ou glisser le long de la barre pour changer de position",
+                        tr(R.string.oled_seek),
+                        tr(R.string.oled_seek_desc),
                         a.oledSeek,
                     ) { v -> Moteur.majAffichage { it.copy(oledSeek = v) } }
                     LigneChoix(
-                        "Protection contre le marquage",
+                        tr(R.string.burn_in),
                         listOf(
-                            BurnInProtection.DESACTIVEE to "Désactivée",
-                            BurnInProtection.LEGERE to "Légère (2 dp au plus, contenu centré)",
-                            BurnInProtection.RENFORCEE to "Renforcée (dérive lente, commandes masquées au repos, gris plus sombres)",
+                            BurnInProtection.DESACTIVEE to tr(R.string.disabled_f),
+                            BurnInProtection.LEGERE to tr(R.string.burn_in_light),
+                            BurnInProtection.RENFORCEE to tr(R.string.burn_in_strong),
                         ),
                         a.oledBurnIn,
                     ) { v -> Moteur.majAffichage { it.copy(oledBurnIn = v) } }
                     Text(
                         when (a.oledBurnIn) {
                             BurnInProtection.DESACTIVEE ->
-                                "Le contenu reste immobile. Sans risque si le mode OLED ne reste affiché que quelques minutes."
+                                tr(R.string.burn_in_off_desc)
                             BurnInProtection.LEGERE ->
-                                "Le contenu se décale de 2 dp au plus à chaque morceau et toutes les 2 minutes : invisible, " +
-                                    "il reste centré, et les contours ne marquent pas toujours les mêmes pixels."
+                                tr(R.string.burn_in_light_desc)
                             BurnInProtection.RENFORCEE ->
-                                "Pour un écran allumé des heures (support, nuit) : le contenu dérive lentement et sans cesse, " +
-                                    "jusqu'à 16 dp du centre, sans image supplémentaire ; les commandes disparaissent après 10 s " +
-                                    "sans toucher (un toucher les rappelle) ; les gris sont plus sombres."
+                                tr(R.string.burn_in_strong_desc)
                         },
                         Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                         style = MaterialTheme.typography.bodySmall,
@@ -518,19 +511,17 @@ fun EcranReglages() {
                     val frequences = remember(ecran) { ecran?.let { frequencesEcran(it) } }
                     val ips = a.oledFrameRate.toInt().coerceIn(1, 60)
                     LigneInterrupteur(
-                        "Limiter la fréquence d'image",
+                        tr(R.string.limit_fps),
                         if (a.oledLimitFrameRate) {
-                            "Au plus ${pluriel(ips, "image")} par seconde : moins de calcul et d'énergie"
+                            tr(R.string.fps_limited, trn(R.plurals.n_fps, ips))
                         } else {
-                            "Fréquence par défaut du téléphone" +
-                                (frequences?.let { " (jusqu'à ${it.second.roundToInt()} Hz)" } ?: "") +
-                                " : défilement fluide, consommation plus élevée"
+                            tr(R.string.fps_default, frequences?.let { tr(R.string.fps_up_to, it.second.roundToInt()) } ?: "")
                         },
                         a.oledLimitFrameRate,
                     ) { v -> Moteur.majAffichage { it.copy(oledLimitFrameRate = v) } }
                     if (a.oledLimitFrameRate) {
                         LigneCurseur(
-                            "Images par seconde",
+                            tr(R.string.fps),
                             ips.toFloat(),
                             1f..60f,
                             58,
@@ -541,11 +532,12 @@ fun EcranReglages() {
                         mode?.let { m ->
                             // Ce que l'application demande, et ce que l'écran annonce : le
                             // système reste maître de la fréquence réelle.
-                            val texte = "L'application ne produit que ${pluriel(ips, "image")} par seconde et demande " +
-                                "${m.refreshRate.roundToInt()} Hz à l'écran (fréquences annoncées par le téléphone : " +
-                                "${annoncees.joinToString(", ")} Hz). Le système garde le dernier mot : une dalle LTPO " +
-                                "descend seule jusqu'à 1 Hz entre deux images, et HyperOS peut la relever brièvement " +
-                                "à chaque nouvelle image."
+                            val texte = tr(
+                                R.string.fps_explain,
+                                trn(R.plurals.n_fps, ips),
+                                m.refreshRate.roundToInt(),
+                                annoncees.joinToString(", "),
+                            )
                             Text(
                                 texte,
                                 Modifier.padding(horizontal = MargeEcran, vertical = 6.dp),
@@ -558,13 +550,13 @@ fun EcranReglages() {
             }
 
             // ---------------- Arrière-plan ----------------
-            item { HorizontalDivider(); TitreSection("Lecture en arrière-plan") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.background_playback)) }
             item { SectionArrierePlan() }
 
             // ---------------- Stockage ----------------
-            item { HorizontalDivider(); TitreSection("Stockage") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.storage)) }
             item {
-                LigneLien("Vider le cache des pochettes", "Occupe ${formatOctets(cache)}") {
+                LigneLien(tr(R.string.clear_art_cache), tr(R.string.uses_space, formatOctets(cache))) {
                     CachePochettes.vider()
                     Moteur.lancer {
                         clearArtworkCache()
@@ -574,12 +566,10 @@ fun EcranReglages() {
             }
 
             // ---------------- À propos ----------------
-            item { HorizontalDivider(); TitreSection("À propos") }
+            item { HorizontalDivider(); TitreSection(tr(R.string.about)) }
             item {
                 Text(
-                    "Lecteur Audiophile ${BuildConfig.VERSION_NAME} (version ${BuildConfig.VERSION_CODE})\n" +
-                        "Moteur de lecture en Rust inspiré de mpv, décodage FFmpeg et MediaCodec, sortie AAudio.\n" +
-                        "Composants sous licence LGPL 2.1 ou ultérieure (mpv, FFmpeg).",
+                    tr(R.string.about_text, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                     Modifier.padding(horizontal = MargeEcran),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

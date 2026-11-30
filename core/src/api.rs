@@ -193,7 +193,7 @@ fn external_track(path: &str) -> Result<(TrackInfo, PlayItem), CoreError> {
         Path::new(path)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Fichier audio".into())
+            .unwrap_or_else(|| crate::i18n::t("audio_file").into())
     });
     let artist = tag("artist");
     let album = tag("album");
@@ -560,7 +560,7 @@ impl MusicEngine {
                     }
                     Err(e) => {
                         let _ = tx.send(DispatchMsg::Scan(EngineEvent::Erreur {
-                            message: format!("Analyse de la bibliothèque impossible : {e}"),
+                            message: crate::i18n::tf("scan_failed", &[&e]),
                         }));
                     }
                 }
@@ -821,7 +821,7 @@ impl MusicEngine {
     pub fn play_tracks(&self, track_ids: Vec<i64>, start_index: u32, shuffle: bool) -> R<()> {
         let items = self.library.play_items(&track_ids)?;
         if items.is_empty() {
-            return Err(CoreError::Invalid("aucun morceau à lire".into()).into());
+            return Err(CoreError::Invalid(crate::i18n::t("no_track_to_play").into()).into());
         }
         Ok(self.player.send(Command::Load {
             items,
@@ -839,7 +839,7 @@ impl MusicEngine {
     /// seul, ou ce morceau puis la suite de la liste.
     pub fn play_from_list(&self, track_ids: Vec<i64>, index: u32, context: ListContext) -> R<()> {
         if track_ids.is_empty() {
-            return Err(CoreError::Invalid("aucun morceau à lire".into()).into());
+            return Err(CoreError::Invalid(crate::i18n::t("no_track_to_play").into()).into());
         }
         let i = (index as usize).min(track_ids.len() - 1);
         let tap = self.settings.lock().tap_action;
@@ -1193,7 +1193,7 @@ impl MusicEngine {
             TrackSet::Intelligente { kind } => self.library.smart_playlist(*kind)?,
         };
         if tracks.is_empty() {
-            return Err(CoreError::Invalid("aucun morceau dans cette sélection".into()).into());
+            return Err(CoreError::Invalid(crate::i18n::t("no_track_in_selection").into()).into());
         }
         Ok(tracks.into_iter().map(|t| t.id).collect())
     }

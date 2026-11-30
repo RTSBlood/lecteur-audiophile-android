@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.trn
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -71,7 +74,6 @@ import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
 import fr.audiophile.lecteur.ui.components.emplacementReorganisable
 import fr.audiophile.lecteur.ui.components.formatDureeLongue
-import fr.audiophile.lecteur.ui.components.pluriel
 import fr.audiophile.lecteur.ui.components.poigneeReorganisation
 import fr.audiophile.lecteur.ui.components.rememberEtatReorganisation
 import fr.audiophile.lecteur.ui.components.rememberGestionPlaylists
@@ -105,7 +107,7 @@ fun OngletPlaylists() {
         val nomFichier = uri.lastPathSegment?.substringAfterLast('/') ?: "liste.m3u8"
         val f = copierVersCache(ctx, uri, "import-" + nomFichier.replace(Regex("[^A-Za-z0-9._-]"), "_"))
         if (f == null) {
-            Moteur.signalerErreur("Impossible de lire cette playlist.")
+            Moteur.signalerErreur(tr(R.string.cannot_read_playlist))
         } else {
             val nom = nomFichier.substringBeforeLast('.')
             Moteur.lancer {
@@ -117,14 +119,14 @@ fun OngletPlaylists() {
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-            item { TitreSection("Playlists intelligentes") }
+            item { TitreSection(tr(R.string.smart_playlists)) }
             items(TITRES_INTELLIGENTS.entries.toList()) { (type, titre) ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .combinedClickable(
-                            onClickLabel = "Ouvrir la playlist",
-                            onLongClickLabel = "Plus d'options",
+                            onClickLabel = tr(R.string.open_playlist),
+                            onLongClickLabel = tr(R.string.more_options),
                             onLongClick = appuiLong(haptique) { menuIntelligente = type },
                             onClick = { nav.navigate(Routes.intelligente(type.name)) },
                         )
@@ -137,16 +139,16 @@ fun OngletPlaylists() {
                 }
             }
             item {
-                TitreSection("Mes playlists") {
+                TitreSection(tr(R.string.my_playlists)) {
                     IconButton(onClick = {
                         importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl", "*/*"))
-                    }) { Icon(Icons.Rounded.FileDownload, "Importer une playlist M3U") }
+                    }) { Icon(Icons.Rounded.FileDownload, tr(R.string.import_m3u)) }
                 }
             }
             if (listes.isEmpty()) {
                 item {
                     Text(
-                        "Aucune playlist. Créez-en une ou importez un fichier .m3u / .m3u8.",
+                        tr(R.string.no_playlists),
                         Modifier.padding(horizontal = MargeEcran),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -157,8 +159,8 @@ fun OngletPlaylists() {
                     Modifier
                         .fillMaxWidth()
                         .combinedClickable(
-                            onClickLabel = "Ouvrir la playlist",
-                            onLongClickLabel = "Plus d'options",
+                            onClickLabel = tr(R.string.open_playlist),
+                            onLongClickLabel = tr(R.string.more_options),
                             onLongClick = appuiLong(haptique) { menu = p },
                             onClick = { nav.navigate(Routes.playlist(p.id)) },
                         )
@@ -170,7 +172,7 @@ fun OngletPlaylists() {
                     Column(Modifier.weight(1f)) {
                         Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${pluriel(p.trackCount.toInt(), "morceau", "morceaux")} · ${formatDureeLongue(p.durationMs)}",
+                            "${trn(R.plurals.n_tracks, p.trackCount.toInt())} · ${formatDureeLongue(p.durationMs)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -181,14 +183,14 @@ fun OngletPlaylists() {
         ExtendedFloatingActionButton(
             onClick = { creer = true },
             icon = { Icon(Icons.Rounded.Add, null) },
-            text = { Text("Nouvelle playlist") },
+            text = { Text(tr(R.string.new_playlist)) },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         )
     }
     if (creer) {
-        DialogueNom("Nouvelle playlist", "", "Créer") { nom ->
+        DialogueNom(tr(R.string.new_playlist), "", tr(R.string.create)) { nom ->
             creer = false
             if (nom != null) Moteur.lancer { createPlaylist(nom) }
         }
@@ -209,14 +211,14 @@ fun EcranPlaylist(id: Long) {
     var edition by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        BarreRetour(info?.name ?: "Playlist") {
+        BarreRetour(info?.name ?: tr(R.string.playlist)) {
             if (morceaux.size > 1 || edition) {
                 IconButton(onClick = { edition = !edition }) {
-                    Icon(if (edition) Icons.Rounded.Done else Icons.Rounded.SwapVert, if (edition) "Terminer" else "Réorganiser")
+                    Icon(if (edition) Icons.Rounded.Done else Icons.Rounded.SwapVert, if (edition) tr(R.string.done) else tr(R.string.reorder))
                 }
             }
             if (info != null) {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Plus d'options") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.more_options)) }
             }
         }
         if (edition) {
@@ -224,8 +226,8 @@ fun EcranPlaylist(id: Long) {
         } else if (morceaux.isEmpty()) {
             fr.audiophile.lecteur.ui.components.EtatVide(
                 Icons.AutoMirrored.Rounded.QueueMusic,
-                "Playlist vide",
-                "Ajoutez des morceaux depuis leur menu « Ajouter à une playlist… » (appui long sur un morceau ou un album).",
+                tr(R.string.empty_playlist),
+                tr(R.string.empty_playlist_text),
             )
         } else {
             ListeMorceaux(
@@ -234,7 +236,7 @@ fun EcranPlaylist(id: Long) {
                 entete = {
                     item {
                         Text(
-                            "${pluriel(morceaux.size, "morceau", "morceaux")} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}",
+                            "${trn(R.plurals.n_tracks, morceaux.size)} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}",
                             Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -242,7 +244,7 @@ fun EcranPlaylist(id: Long) {
                     item { BoutonsLecture(morceaux) }
                 },
                 menuExtra = { _, index, fermer ->
-                    ActionMenu(Icons.Rounded.RemoveCircleOutline, "Retirer de cette playlist") {
+                    ActionMenu(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_this_playlist)) {
                         Moteur.lancer { removeFromPlaylist(id, index.toUInt()) }
                         fermer()
                     }
@@ -281,13 +283,13 @@ private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
                     .semantics {
                         customActions = buildList {
                             if (src > 0) {
-                                add(CustomAccessibilityAction("Monter") {
+                                add(CustomAccessibilityAction(tr(R.string.move_up)) {
                                     Moteur.lancer { moveInPlaylist(id, src.toUInt(), (src - 1).toUInt()) }
                                     true
                                 })
                             }
                             if (src < morceaux.lastIndex) {
-                                add(CustomAccessibilityAction("Descendre") {
+                                add(CustomAccessibilityAction(tr(R.string.move_down)) {
                                     Moteur.lancer { moveInPlaylist(id, src.toUInt(), (src + 1).toUInt()) }
                                     true
                                 })
@@ -310,7 +312,7 @@ private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
                     )
                 }
                 IconButton(onClick = { Moteur.lancer { removeFromPlaylist(id, src.toUInt()) } }) {
-                    Icon(Icons.Rounded.RemoveCircleOutline, "Retirer de la playlist")
+                    Icon(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_playlist))
                 }
                 Box(
                     Modifier
@@ -318,7 +320,7 @@ private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
                         .poigneeReorganisation(reorg, i),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.DragHandle, "Glisser pour déplacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Rounded.DragHandle, tr(R.string.drag_to_move), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

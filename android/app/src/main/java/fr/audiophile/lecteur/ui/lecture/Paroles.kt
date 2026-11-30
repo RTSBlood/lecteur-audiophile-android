@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.lecture
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
@@ -71,8 +73,8 @@ fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Mo
     if (d == null || d.lines.isEmpty()) {
         EtatVide(
             Icons.Rounded.Lyrics,
-            "Aucune parole",
-            "Placez un fichier .lrc portant le même nom que le morceau, ou intégrez les paroles dans ses étiquettes.",
+            tr(R.string.no_lyrics),
+            tr(R.string.no_lyrics_text),
             modifier,
         )
         return
@@ -140,7 +142,7 @@ fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Mo
                     .padding(16.dp),
             ) {
                 Icon(Icons.Rounded.Sync, null)
-                Text("  Resynchroniser")
+                Text("  " + tr(R.string.resync))
             }
         }
     }
@@ -163,7 +165,7 @@ private fun LigneParole(
     Box(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Aller à ce passage", onClick = onClick)
+            .clickable(onClickLabel = tr(R.string.go_to_passage), onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 10.dp)
             .graphicsLayer {
                 this.alpha = alpha

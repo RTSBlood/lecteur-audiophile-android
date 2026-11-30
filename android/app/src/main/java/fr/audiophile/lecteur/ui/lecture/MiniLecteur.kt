@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.lecture
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -97,7 +99,7 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = "Ouvrir le lecteur", onClick = onOuvrir)
+                .clickable(onClickLabel = tr(R.string.open_player), onClick = onOuvrir)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -113,8 +115,8 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                 }
                 .semantics {
                     customActions = listOf(
-                        CustomAccessibilityAction("Morceau suivant") { Moteur.lancer { next() }; true },
-                        CustomAccessibilityAction("Morceau précédent") { Moteur.lancer { previous() }; true },
+                        CustomAccessibilityAction(tr(R.string.next_track)) { Moteur.lancer { next() }; true },
+                        CustomAccessibilityAction(tr(R.string.prev_track)) { Moteur.lancer { previous() }; true },
                     )
                 }
                 .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
@@ -132,7 +134,7 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        t.artist.ifEmpty { "Artiste inconnu" },
+                        t.artist.ifEmpty { tr(R.string.unknown_artist) },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -141,10 +143,10 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                 }
             }
             IconButton(onClick = { Moteur.lancer { toggle() } }) {
-                Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) "Pause" else "Lecture")
+                Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play))
             }
             IconButton(onClick = { Moteur.lancer { next() } }) {
-                Icon(Icons.Rounded.SkipNext, "Morceau suivant")
+                Icon(Icons.Rounded.SkipNext, tr(R.string.next_track))
             }
         }
     }

@@ -424,12 +424,12 @@ impl OutputKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            OutputKind::HautParleur => "Haut-parleur",
-            OutputKind::Filaire => "Casque filaire",
+            OutputKind::HautParleur => crate::i18n::t("out_speaker"),
+            OutputKind::Filaire => crate::i18n::t("out_wired"),
             OutputKind::Bluetooth => "Bluetooth",
             OutputKind::Usb => "USB",
             OutputKind::Hdmi => "HDMI",
-            OutputKind::Autre => "Sortie audio",
+            OutputKind::Autre => crate::i18n::t("out_other"),
         }
     }
 }

@@ -14,6 +14,7 @@ pub mod audio;
 pub mod demux;
 pub mod error;
 pub mod ff;
+pub mod i18n;
 pub mod library;
 pub mod lyrics;
 pub mod platform;

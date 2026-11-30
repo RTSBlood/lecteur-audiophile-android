@@ -87,9 +87,7 @@ impl SpdifDecoder {
                 }
             }
             other => {
-                return Err(CoreError::Unsupported(format!(
-                    "passthrough impossible pour « {other} »"
-                )))
+                return Err(CoreError::Unsupported(crate::i18n::tf("passthrough_impossible", &[&other])))
             }
         };
         let config = OutputConfig {
@@ -136,7 +134,7 @@ impl SpdifDecoder {
             let buffer = sys::av_mallocz(OUTBUF_SIZE) as *mut u8;
             if buffer.is_null() {
                 self.close_muxer(false);
-                return Err(CoreError::Output("mémoire insuffisante (S/PDIF)".into()));
+                return Err(CoreError::Output(format!("{} (S/PDIF)", crate::i18n::t("out_of_memory"))));
             }
             let pb = sys::avio_alloc_context(
                 buffer,
@@ -150,7 +148,7 @@ impl SpdifDecoder {
             if pb.is_null() {
                 sys::av_free(buffer as *mut c_void);
                 self.close_muxer(false);
-                return Err(CoreError::Output("avio_alloc_context a échoué".into()));
+                return Err(CoreError::Output(crate::i18n::tf("call_failed", &[&"avio_alloc_context"])));
             }
             (*pb).direct = 1;
             (*ctx).pb = pb;
@@ -158,7 +156,7 @@ impl SpdifDecoder {
             let stream = sys::avformat_new_stream(ctx, std::ptr::null());
             if stream.is_null() {
                 self.close_muxer(false);
-                return Err(CoreError::Output("avformat_new_stream a échoué".into()));
+                return Err(CoreError::Output(crate::i18n::tf("call_failed", &[&"avformat_new_stream"])));
             }
             (*(*stream).codecpar).codec_type = sys::AVMediaType::AVMEDIA_TYPE_AUDIO;
             (*(*stream).codecpar).codec_id = self.codec_id;
@@ -216,7 +214,7 @@ impl AudioDecoder for SpdifDecoder {
 
     fn description(&self) -> String {
         format!(
-            "Encapsulation IEC 61937 ({}{})",
+            "IEC 61937 ({}{})",
             self.codec.to_uppercase(),
             if self.use_dts_hd { "-HD" } else { "" }
         )

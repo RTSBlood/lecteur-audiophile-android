@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,7 +94,7 @@ fun BoutonsLecture(liste: List<TrackInfo>, modifier: Modifier = Modifier) {
         Button(onClick = { lireTout(liste) }, enabled = liste.isNotEmpty(), modifier = Modifier.weight(1f).height(48.dp)) {
             Icon(Icons.Rounded.PlayArrow, null)
             Spacer(Modifier.width(6.dp))
-            Text("Lecture")
+            Text(tr(R.string.play))
         }
         FilledTonalButton(
             onClick = { lireTout(liste, aleatoire = true) },
@@ -101,7 +103,7 @@ fun BoutonsLecture(liste: List<TrackInfo>, modifier: Modifier = Modifier) {
         ) {
             Icon(Icons.Rounded.Shuffle, null)
             Spacer(Modifier.width(6.dp))
-            Text("Aléatoire")
+            Text(tr(R.string.shuffle))
         }
     }
 }
@@ -194,7 +196,7 @@ fun ListeMorceaux(
 fun <T> MenuTri(options: List<Pair<T, String>>, actuel: T, onChoix: (T) -> Unit) {
     var ouvert by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { ouvert = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Trier") }
+        IconButton(onClick = { ouvert = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, tr(R.string.sort)) }
         DropdownMenu(expanded = ouvert, onDismissRequest = { ouvert = false }) {
             options.forEach { (v, libelle) ->
                 DropdownMenuItem(
@@ -221,9 +223,9 @@ fun CarteAlbum(a: AlbumInfo, modifier: Modifier = Modifier) {
     Column(
         modifier
             .combinedClickable(
-                onClickLabel = "Ouvrir l'album",
+                onClickLabel = tr(R.string.open_album),
                 role = Role.Button,
-                onLongClickLabel = "Plus d'options",
+                onLongClickLabel = tr(R.string.more_options),
                 onLongClick = appuiLong(haptique) { menu = true },
                 onClick = { nav.navigate(Routes.album(a.key)) },
             )
@@ -233,7 +235,7 @@ fun CarteAlbum(a: AlbumInfo, modifier: Modifier = Modifier) {
             a.artKey,
             Modifier.fillMaxWidth().aspectRatio(1f),
             forme = MaterialTheme.shapes.medium,
-            description = "Pochette de « ${a.title} »",
+            description = tr(R.string.artwork_of, a.title),
         )
         Spacer(Modifier.height(6.dp))
         Text(a.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

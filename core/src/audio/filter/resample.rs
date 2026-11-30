@@ -121,7 +121,7 @@ impl Resampler {
 
     fn convert(&mut self, planes: *const *const u8, in_samples: i32) -> Result<PcmBlock> {
         if self.swr.is_null() {
-            return Err(CoreError::Invalid("rééchantillonneur non configuré".into()));
+            return Err(CoreError::Invalid(crate::i18n::t("resampler_not_configured").into()));
         }
         // SAFETY: tampon de sortie dimensionné par swr_get_out_samples.
         unsafe {

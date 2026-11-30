@@ -63,11 +63,7 @@ impl TrackPipeline {
         let info = demux.info.clone();
         let choices = decode::candidates(&info, settings, caps);
         if choices.is_empty() {
-            return Err(CoreError::Unsupported(format!(
-                "aucun décodeur disponible pour {} ({})",
-                info.codec_label(),
-                info.codec
-            )));
+            return Err(CoreError::Unsupported(crate::i18n::tf("no_decoder_available", &[&info.codec_label(), &info.codec])));
         }
         let (decoder, choice_idx) = decode::open_first(&choices, &demux.par, &info)?;
         let start = entry.item.start_ms.max(0) as f64 / 1000.0;
@@ -302,7 +298,7 @@ impl TrackPipeline {
             }
             DecodedFrame::Pcm(frame) => {
                 let Some(target) = self.target.clone() else {
-                    return Err(CoreError::Invalid("format de sortie non défini".into()));
+                    return Err(CoreError::Invalid(crate::i18n::t("output_format_undefined").into()));
                 };
                 let in_rate = frame.sample_rate().max(1) as f64;
                 let t0 = frame.pts().map(|p| self.demux.pts_to_secs(p)).unwrap_or(self.pos);

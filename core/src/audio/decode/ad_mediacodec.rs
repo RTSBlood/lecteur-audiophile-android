@@ -147,7 +147,7 @@ impl MediaCodecDecoder {
                 codec = AMediaCodec_createDecoderByType(cmime.as_ptr());
             }
             if codec.is_null() {
-                return Err(CoreError::MediaCodec(format!("aucun décodeur pour {mime}")));
+                return Err(CoreError::MediaCodec(crate::i18n::tf("mc_no_decoder", &[&mime])));
             }
 
             let configure = |with_float: bool| -> i32 {
@@ -173,11 +173,11 @@ impl MediaCodecDecoder {
             }
             if r != AMEDIA_OK {
                 AMediaCodec_delete(codec);
-                return Err(CoreError::MediaCodec(format!("configuration de {mime} refusée ({r})")));
+                return Err(CoreError::MediaCodec(crate::i18n::tf("mc_config_refused", &[&mime, &r])));
             }
             if AMediaCodec_start(codec) != AMEDIA_OK {
                 AMediaCodec_delete(codec);
-                return Err(CoreError::MediaCodec(format!("démarrage de {mime} impossible")));
+                return Err(CoreError::MediaCodec(crate::i18n::tf("mc_start_failed", &[&mime])));
             }
 
             Ok(MediaCodecDecoder {
@@ -227,7 +227,7 @@ impl MediaCodecDecoder {
             let mut cap: usize = 0;
             let buf = AMediaCodec_getInputBuffer(self.codec, idx as usize, &mut cap);
             if buf.is_null() {
-                return Err(CoreError::MediaCodec("tampon d'entrée indisponible".into()));
+                return Err(CoreError::MediaCodec(crate::i18n::t("mc_no_input_buffer").into()));
             }
             let n = p.data.len().min(cap);
             if n < p.data.len() {
@@ -417,7 +417,7 @@ impl AudioDecoder for MediaCodecDecoder {
                     return Ok(DecodeStatus::NeedInput);
                 }
                 if Instant::now() > deadline {
-                    return Err(CoreError::MediaCodec(format!("{} ne répond plus", self.name)));
+                    return Err(CoreError::MediaCodec(crate::i18n::tf("mc_not_responding", &[&self.name])));
                 }
             } else {
                 return Err(CoreError::MediaCodec(format!("dequeueOutputBuffer ({idx})")));

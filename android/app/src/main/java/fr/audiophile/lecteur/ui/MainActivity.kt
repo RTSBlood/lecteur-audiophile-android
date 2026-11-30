@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,7 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import fr.audiophile.lecteur.Francais
+import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.playback.PlaybackService
 import fr.audiophile.lecteur.ui.theme.LecteurTheme
@@ -25,12 +27,13 @@ class MainActivity : ComponentActivity() {
     private var controleur: ListenableFuture<MediaController>? = null
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(Francais.wrap(newBase))
+        super.attachBaseContext(Langue.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Langue.appliquerAuCoeur()
         setContent {
             LecteurTheme(sombre = true) {
                 Racine()
@@ -67,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 val pfd = try {
                     contentResolver.openFileDescriptor(uri, "r")
                 } catch (e: Exception) {
-                    Moteur.signalerErreur("Impossible d'ouvrir ce fichier : ${e.message}")
+                    Moteur.signalerErreur(tr(R.string.cannot_open_file, e.message))
                     null
                 } ?: return
                 FichierExterne.descripteur?.close()

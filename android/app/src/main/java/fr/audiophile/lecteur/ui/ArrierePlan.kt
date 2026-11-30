@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
@@ -159,7 +161,7 @@ fun CarteArrierePlan() {
                 Icon(Icons.Rounded.BatteryAlert, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Éviter les coupures en arrière-plan",
+                    tr(R.string.bg_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -167,20 +169,20 @@ fun CarteArrierePlan() {
             Spacer(Modifier.height(6.dp))
             Text(
                 if (ArrierePlan.estXiaomi()) {
-                    "HyperOS peut arrêter la musique écran éteint. Autorisez l'application à fonctionner sans restriction de batterie."
+                    tr(R.string.bg_hyperos)
                 } else {
-                    "Le système peut arrêter la musique écran éteint. Autorisez l'application à ignorer l'optimisation de la batterie."
+                    tr(R.string.bg_generic)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { ArrierePlan.demanderExemption(ctx) }) { Text("Autoriser") }
+                FilledTonalButton(onClick = { ArrierePlan.demanderExemption(ctx) }) { Text(tr(R.string.allow)) }
                 TextButton(onClick = {
                     masquee = true
                     ArrierePlan.masquerAstuce()
-                }) { Text("Plus tard") }
+                }) { Text(tr(R.string.later)) }
             }
         }
     }
@@ -200,27 +202,26 @@ fun SectionArrierePlan() {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                if (ok) "Optimisation de la batterie désactivée pour l'application"
-                else "Optimisation de la batterie active : la lecture peut être interrompue",
+                if (ok) tr(R.string.bg_ok)
+                else tr(R.string.bg_not_ok),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(8.dp))
         if (!ok) {
-            FilledTonalButton(onClick = { ArrierePlan.demanderExemption(ctx) }) { Text("Ignorer l'optimisation de la batterie") }
+            FilledTonalButton(onClick = { ArrierePlan.demanderExemption(ctx) }) { Text(tr(R.string.bg_ignore)) }
         }
         if (ArrierePlan.estXiaomi()) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "Sur HyperOS, réglez aussi « Économiseur de batterie » sur « Aucune restriction », activez le démarrage " +
-                    "automatique, puis verrouillez l'application dans les applications récentes (appui long sur sa vignette).",
+                tr(R.string.bg_hyperos_tip),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { ArrierePlan.ouvrirEconomiseurXiaomi(ctx) }) { Text("Économiseur de batterie") }
-                OutlinedButton(onClick = { ArrierePlan.ouvrirDemarrageAuto(ctx) }) { Text("Démarrage auto") }
+                OutlinedButton(onClick = { ArrierePlan.ouvrirEconomiseurXiaomi(ctx) }) { Text(tr(R.string.battery_saver)) }
+                OutlinedButton(onClick = { ArrierePlan.ouvrirDemarrageAuto(ctx) }) { Text(tr(R.string.autostart)) }
             }
         }
     }

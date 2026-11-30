@@ -14,14 +14,14 @@ android {
         minSdk = 26
         targetSdk = 35
         // Identique à `[workspace.package] version` du Cargo.toml racine.
-        versionCode = 5
-        versionName = "3.2.0"
+        versionCode = 6
+        versionName = "3.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
-        // Interface exclusivement française : seules les ressources « fr » et
-        // par défaut sont conservées (y compris celles des bibliothèques).
-        resourceConfigurations += listOf("fr")
+        // Interface en anglais (par défaut), français et espagnol : seules ces
+        // langues sont conservées (y compris dans les bibliothèques).
+        resourceConfigurations += listOf("en", "fr", "es")
     }
 
     buildTypes {

@@ -74,10 +74,10 @@ impl OutFormat {
 
     pub fn label(self) -> &'static str {
         match self {
-            OutFormat::I16 => "PCM 16 bits",
-            OutFormat::I24 => "PCM 24 bits",
-            OutFormat::I32 => "PCM 32 bits",
-            OutFormat::F32 => "PCM flottant 32 bits",
+            OutFormat::I16 => crate::i18n::t("fmt_pcm16"),
+            OutFormat::I24 => crate::i18n::t("fmt_pcm24"),
+            OutFormat::I32 => crate::i18n::t("fmt_pcm32"),
+            OutFormat::F32 => crate::i18n::t("fmt_float32"),
             OutFormat::Iec61937 => "Bitstream IEC 61937",
         }
     }

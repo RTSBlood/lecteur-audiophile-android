@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.trn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
@@ -57,7 +60,6 @@ import fr.audiophile.lecteur.ui.components.Pochette
 import fr.audiophile.lecteur.ui.components.Routes
 import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
-import fr.audiophile.lecteur.ui.components.pluriel
 import kotlinx.coroutines.delay
 
 /** Recherche instantanée (FTS5) dans les titres, artistes, albums, genres et dossiers. */
@@ -85,18 +87,18 @@ fun EcranRecherche() {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") }
+            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
             TextField(
                 value = requete,
                 onValueChange = { requete = it },
-                placeholder = { Text("Titres, artistes, albums, genres, dossiers…") },
+                placeholder = { Text(tr(R.string.search_hint)) },
                 singleLine = true,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focus),
                 trailingIcon = {
                     if (requete.isNotEmpty()) {
-                        IconButton(onClick = { requete = "" }) { Icon(Icons.Rounded.Close, "Effacer") }
+                        IconButton(onClick = { requete = "" }) { Icon(Icons.Rounded.Close, tr(R.string.clear)) }
                     }
                 },
                 colors = TextFieldDefaults.colors(
@@ -110,10 +112,10 @@ fun EcranRecherche() {
         when {
             r == null -> Unit
             r.tracks.isEmpty() && r.albums.isEmpty() && r.artists.isEmpty() && r.genres.isEmpty() && r.folders.isEmpty() ->
-                EtatVide(Icons.Rounded.SearchOff, "Aucun résultat", "Essayez avec d'autres mots-clés.")
+                EtatVide(Icons.Rounded.SearchOff, tr(R.string.no_results), tr(R.string.no_results_text))
             else -> ListeMorceaux(r.tracks, ListContext.BIBLIOTHEQUE, entete = {
                 if (r.artists.isNotEmpty()) {
-                    item { TitreSection("Artistes") }
+                    item { TitreSection(tr(R.string.artists)) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
                             items(r.artists, key = { it.name }) { a ->
@@ -121,8 +123,8 @@ fun EcranRecherche() {
                                     Modifier
                                         .width(96.dp)
                                         .combinedClickable(
-                                            onClickLabel = "Ouvrir l'artiste",
-                                            onLongClickLabel = "Plus d'options",
+                                            onClickLabel = tr(R.string.open_artist),
+                                            onLongClickLabel = tr(R.string.more_options),
                                             onLongClick = appuiLong(haptique) { menuArtiste = a },
                                             onClick = { nav.navigate(Routes.artiste(a.name)) },
                                         )
@@ -137,7 +139,7 @@ fun EcranRecherche() {
                     }
                 }
                 if (r.albums.isNotEmpty()) {
-                    item { TitreSection("Albums") }
+                    item { TitreSection(tr(R.string.albums)) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
                             items(r.albums, key = { it.key }) { a -> CarteAlbum(a, Modifier.width(140.dp)) }
@@ -145,7 +147,7 @@ fun EcranRecherche() {
                     }
                 }
                 if (r.genres.isNotEmpty() || r.folders.isNotEmpty()) {
-                    item { TitreSection("Genres et dossiers") }
+                    item { TitreSection(tr(R.string.genres_and_folders)) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = MargeEcran)) {
                             items(r.genres, key = { "g" + it.name }) { g ->
@@ -170,9 +172,9 @@ fun EcranRecherche() {
                 }
                 if (r.tracks.isNotEmpty()) {
                     item {
-                        TitreSection("Morceaux") {
+                        TitreSection(tr(R.string.tracks)) {
                             Text(
-                                pluriel(r.tracks.size, "résultat"),
+                                trn(R.plurals.n_results, r.tracks.size),
                                 Modifier.padding(end = 8.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -184,11 +186,11 @@ fun EcranRecherche() {
         Spacer(Modifier.fillMaxWidth())
     }
     menuArtiste?.let { a ->
-        val detail = "${pluriel(a.albumCount.toInt(), "album")} · ${pluriel(a.trackCount.toInt(), "morceau", "morceaux")}"
+        val detail = "${trn(R.plurals.n_albums, a.albumCount.toInt())} · ${trn(R.plurals.n_tracks, a.trackCount.toInt())}"
         MenuArtiste(a.name, a.artKey, detail) { menuArtiste = null }
     }
-    menuGenre?.let { g -> MenuGenre(g.name, g.artKey, pluriel(g.trackCount.toInt(), "morceau", "morceaux")) { menuGenre = null } }
+    menuGenre?.let { g -> MenuGenre(g.name, g.artKey, trn(R.plurals.n_tracks, g.trackCount.toInt())) { menuGenre = null } }
     menuDossier?.let { f ->
-        MenuDossier(f.path, f.name, f.artKey, pluriel(f.trackCount.toInt(), "morceau", "morceaux")) { menuDossier = null }
+        MenuDossier(f.path, f.name, f.artKey, trn(R.plurals.n_tracks, f.trackCount.toInt())) { menuDossier = null }
     }
 }

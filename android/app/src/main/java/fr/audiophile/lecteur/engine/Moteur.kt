@@ -1,7 +1,10 @@
 package fr.audiophile.lecteur.engine
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.content.Context
 import android.util.Log
+import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.core.DisplaySettings
 import fr.audiophile.lecteur.core.EngineConfig
 import fr.audiophile.lecteur.core.EngineEvent
@@ -143,6 +146,7 @@ object Moteur {
         scope.launch(Dispatchers.IO) {
             try {
                 val caps = Capacites.interroger(app)
+                Langue.appliquerAuCoeur()
                 val config = EngineConfig(
                     dataDir = app.filesDir.absolutePath,
                     cacheDir = app.cacheDir.absolutePath,
@@ -160,7 +164,7 @@ object Moteur {
                 rechargerFavoris()
             } catch (e: Throwable) {
                 Log.e(TAG, "Initialisation impossible", e)
-                _erreurs.tryEmit("Le moteur audio n'a pas pu démarrer : ${e.message}")
+                _erreurs.tryEmit(tr(R.string.engine_start_failed, e.message))
             }
         }
     }
@@ -205,7 +209,7 @@ object Moteur {
             _erreurs.tryEmit(messageDe(e))
         } catch (e: Exception) {
             Log.e(TAG, "commande", e)
-            _erreurs.tryEmit(e.message ?: "Erreur inconnue")
+            _erreurs.tryEmit(e.message ?: tr(R.string.unknown_error))
         }
     }
 

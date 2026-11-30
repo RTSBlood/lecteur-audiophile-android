@@ -25,16 +25,13 @@ impl LavcDecoder {
         unsafe {
             let codec = sys::avcodec_find_decoder((*par.as_ptr()).codec_id);
             if codec.is_null() {
-                return Err(CoreError::Unsupported(format!(
-                    "pas de décodeur FFmpeg pour « {} »",
-                    par.codec_name()
-                )));
+                return Err(CoreError::Unsupported(crate::i18n::tf("no_ffmpeg_decoder", &[&par.codec_name()])));
             }
             let mut ctx = sys::avcodec_alloc_context3(codec);
             if ctx.is_null() {
                 return Err(CoreError::Ffmpeg {
                     context: "avcodec_alloc_context3".into(),
-                    message: "mémoire insuffisante".into(),
+                    message: crate::i18n::t("out_of_memory").into(),
                 });
             }
             let fail = |ctx: &mut *mut sys::AVCodecContext, e: CoreError| {
@@ -83,7 +80,7 @@ impl AudioDecoder for LavcDecoder {
     }
 
     fn description(&self) -> String {
-        format!("libavcodec « {} »", self.name)
+        format!("libavcodec \"{}\"", self.name)
     }
 
     fn send_packet(&mut self, pkt: Option<&Packet>) -> Result<()> {

@@ -1,0 +1,132 @@
+# Textos producidos por el núcleo Rust — español.
+# Formato: clave = valor ; {0}, {1}… se sustituyen por los argumentos.
+
+# Errores
+err_not_found = Archivo no encontrado: {0}
+err_unsupported = Formato de audio no compatible: {0}
+err_ffmpeg = Error de FFmpeg ({0}): {1}
+err_mediacodec = Error del decodificador por hardware: {0}
+err_output = Error de salida de audio: {0}
+err_database = Error de base de datos: {0}
+err_io = Error de entrada/salida: {0}
+err_metadata = Metadatos ilegibles: {0}
+err_image = Imagen ilegible: {0}
+err_invalid = Parámetro no válido: {0}
+err_engine_stopped = El motor de reproducción está detenido
+engine_internal_error = Error interno del motor de reproducción: se ha detenido la reproducción.
+scan_failed = No se pudo analizar la biblioteca: {0}
+no_track_to_play = ninguna canción para reproducir
+no_track_in_selection = ninguna canción en esta selección
+dop_impossible = DoP imposible para «{0}»
+dsd_params_incompatible = parámetros DSD incompatibles con DoP
+no_ffmpeg_decoder = no hay decodificador FFmpeg para «{0}»
+out_of_memory = memoria insuficiente
+mc_no_decoder = ningún decodificador para {0}
+mc_config_refused = configuración de {0} rechazada ({1})
+mc_start_failed = no se pudo iniciar {0}
+mc_no_input_buffer = búfer de entrada no disponible
+mc_not_responding = {0} no responde
+passthrough_impossible = passthrough imposible para «{0}»
+call_failed = {0} ha fallado
+no_decoder_for = ningún decodificador para «{0}»
+no_decoder_available = ningún decodificador disponible para {0} ({1})
+resampler_not_configured = remuestreador no configurado
+output_format_undefined = formato de salida no definido
+aaudio_open_failed = apertura de AAudio ({0} Hz, {1}, {2}): {3}
+aaudio_start_failed = inicio de AAudio: {0}
+aaudio_pause_failed = pausa de AAudio: {0}
+aaudio_pause_incomplete = pausa de AAudio incompleta (estado {0})
+output_not_initialized = salida no inicializada
+no_audio_output = ninguna salida de audio disponible
+no_output_open = ninguna salida abierta
+dop_requires_bitperfect = el DSD nativo (DoP) requiere un DAC USB en modo bit-perfect (Android 14 o posterior)
+opening = apertura de {0}
+no_audio_stream = ninguna pista de audio en {0}
+seeking_in_file = búsqueda en el archivo
+nul_in_string = cadena con un byte nulo: {0}
+playlist_name_empty = el nombre de la lista está vacío
+
+# Biblioteca
+audio_file = Archivo de audio
+unknown = desconocido
+unknown_artist = Artista desconocido
+various_artists = Varios artistas
+no_genre = Sin género
+imported_playlist = Lista importada
+smart_most_played = Las más escuchadas
+smart_recently_added = Añadidas recientemente
+smart_never_played = Nunca escuchadas
+smart_high_res = Alta resolución
+smart_immersive = Sonido inmersivo
+smart_lossless = Sin pérdida
+smart_rediscover = Para redescubrir
+
+# Letras
+lyrics_file = Archivo {0}
+lyrics_embedded_synced = Letra integrada sincronizada
+lyrics_embedded = Letra integrada
+lyrics_embedded_sylt = Letra integrada (SYLT)
+
+# Formatos de audio y canales
+ch_none = Ninguno
+ch_stereo = Estéreo
+n_channels = {0} canales
+iec_channels = {0} canales IEC 61937
+bits = {0} bits
+badge_multichannel = Multicanal
+tier_lossy = Compresión con pérdida
+fmt_pcm16 = PCM 16 bits
+fmt_pcm24 = PCM 24 bits
+fmt_pcm32 = PCM 32 bits
+fmt_float32 = PCM flotante 32 bits
+dec_software = Decodificación por software (FFmpeg)
+dec_hardware = Decodificación por hardware (MediaCodec)
+dec_dop = DSD nativo (DoP)
+dop_description = DSD → DoP (portadora {0} Hz)
+out_speaker = Altavoz
+out_wired = Auriculares con cable
+out_other = Salida de audio
+null_output = Salida nula
+output_closed = Salida cerrada
+clock_waiting = Esperando la primera marca de tiempo
+clock_hw_timestamp = Marca de tiempo por hardware del dispositivo
+clock_estimate = Estimación (marca de tiempo no disponible)
+
+# Ruta de la señal (inspector)
+sp_dsd_to_pcm = Conversión DSD → PCM {0}
+sp_dsd_native_unavailable = DSD nativo no disponible: active el modo bit-perfect USB, Android 14+, con un DAC compatible
+sp_binaural = Virtualización binaural {0} → auriculares
+sp_downmix = Mezcla descendente {0} → {1}
+sp_upmix = Distribución {0} → {1}
+sp_eq = Ecualizador ({0})
+sp_crossfeed = Crossfeed {0}
+crossfeed_light = suave
+crossfeed_medium = medio
+crossfeed_strong = fuerte
+sp_volume = Volumen por software {0} %
+sp_ducking = Atenuación (notificación en curso)
+sp_limiter = Limitador anti-saturación
+sp_crossfade = Fundido encadenado de {0} s entre canciones
+sp_reduced_precision = Precisión reducida: {0} bits → {1} bits ({2})
+sp_spatial = Audio espacial de Android ({0})
+rs_app_then_android = Remuestreo por la aplicación: {0} → {1}, luego por el mezclador de Android: {2} → {3}
+rs_app = Remuestreo por la aplicación: {0} → {1}
+rs_android = Remuestreo por el mezclador de Android: {0} → {1}
+rs_passthrough = Ninguno (flujo comprimido transmitido tal cual)
+rs_maybe_android = Posible en el mezclador de Android (frecuencia de hardware desconocida antes de Android 14)
+rs_none = Sin remuestreo: {0} de extremo a extremo
+om_bitstream = Bitstream directo (IEC 61937)
+om_usb_bitperfect = Mezclador USB bit-perfect (Android 14+)
+om_exclusive = Exclusivo (MMAP), sin mezclador
+om_shared = Compartido (mezclador de Android)
+
+# Preajustes del ecualizador
+eq_flat = Plano
+eq_bass_boost = Graves reforzados
+eq_treble_boost = Agudos reforzados
+eq_vocal = Voz
+eq_classical = Clásica
+eq_electro = Electrónica
+eq_acoustic = Acústica
+eq_night = Escucha nocturna
+eq_custom = Personalizado

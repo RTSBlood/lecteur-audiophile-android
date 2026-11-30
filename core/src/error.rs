@@ -1,31 +1,62 @@
 //! Erreurs internes du cœur et erreur exposée à Kotlin.
 
-/// Erreur interne. Les messages sont rédigés en français car ils peuvent être
-/// affichés tels quels dans l'interface.
-#[derive(Debug, thiserror::Error)]
+/// Internal error. Messages are translated (`crate::i18n`) because they may
+/// be shown as-is in the user interface.
+#[derive(Debug)]
 pub enum CoreError {
-    #[error("Fichier introuvable : {0}")]
     NotFound(String),
-    #[error("Format audio non pris en charge : {0}")]
     Unsupported(String),
-    #[error("Erreur FFmpeg ({context}) : {message}")]
     Ffmpeg { context: String, message: String },
-    #[error("Erreur du décodeur matériel : {0}")]
     MediaCodec(String),
-    #[error("Erreur de sortie audio : {0}")]
     Output(String),
-    #[error("Erreur de base de données : {0}")]
-    Database(#[from] rusqlite::Error),
-    #[error("Erreur d'entrée/sortie : {0}")]
-    Io(#[from] std::io::Error),
-    #[error("Métadonnées illisibles : {0}")]
+    Database(rusqlite::Error),
+    Io(std::io::Error),
     Metadata(String),
-    #[error("Image illisible : {0}")]
     Image(String),
-    #[error("Paramètre invalide : {0}")]
     Invalid(String),
-    #[error("Le moteur de lecture est arrêté")]
     EngineStopped,
+}
+
+impl std::fmt::Display for CoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::i18n::tf;
+        let s = match self {
+            CoreError::NotFound(x) => tf("err_not_found", &[x]),
+            CoreError::Unsupported(x) => tf("err_unsupported", &[x]),
+            CoreError::Ffmpeg { context, message } => tf("err_ffmpeg", &[context, message]),
+            CoreError::MediaCodec(x) => tf("err_mediacodec", &[x]),
+            CoreError::Output(x) => tf("err_output", &[x]),
+            CoreError::Database(e) => tf("err_database", &[e]),
+            CoreError::Io(e) => tf("err_io", &[e]),
+            CoreError::Metadata(x) => tf("err_metadata", &[x]),
+            CoreError::Image(x) => tf("err_image", &[x]),
+            CoreError::Invalid(x) => tf("err_invalid", &[x]),
+            CoreError::EngineStopped => crate::i18n::t("err_engine_stopped").to_string(),
+        };
+        f.write_str(&s)
+    }
+}
+
+impl std::error::Error for CoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CoreError::Database(e) => Some(e),
+            CoreError::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for CoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        CoreError::Database(e)
+    }
+}
+
+impl From<std::io::Error> for CoreError {
+    fn from(e: std::io::Error) -> Self {
+        CoreError::Io(e)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

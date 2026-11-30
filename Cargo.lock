@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "ffsys"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "bindgen",
  "libc",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "lecteur_core"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "android_logger",
  "crossbeam-channel",
@@ -1303,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "uniffi",
 ]

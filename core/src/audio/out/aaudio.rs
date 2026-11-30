@@ -388,12 +388,9 @@ impl AoDriver for AaudioDriver {
             (api.b_delete)(builder);
             if r != AAUDIO_OK || stream.is_null() {
                 drop(Box::from_raw(ctx));
-                return Err(CoreError::Output(format!(
-                    "ouverture AAudio ({} Hz, {}, {}) : {}",
-                    request.rate,
-                    request.chmap.describe(),
-                    request.format.label(),
-                    result_text(api, r)
+                return Err(CoreError::Output(crate::i18n::tf(
+                    "aaudio_open_failed",
+                    &[&request.rate, &request.chmap.describe(), &request.format.label(), &result_text(api, r)],
                 )));
             }
             self.stream = stream;
@@ -488,7 +485,7 @@ impl AoDriver for AaudioDriver {
         // SAFETY: flux ouvert.
         let r = unsafe { (api.s_request_start)(self.stream) };
         if r != AAUDIO_OK {
-            return Err(CoreError::Output(format!("démarrage AAudio : {}", result_text(api, r))));
+            return Err(CoreError::Output(crate::i18n::tf("aaudio_start_failed", &[&result_text(api, r)])));
         }
         Ok(())
     }
@@ -503,11 +500,11 @@ impl AoDriver for AaudioDriver {
             // SAFETY: flux ouvert.
             let r = unsafe { (api.s_request_pause)(self.stream) };
             if r != AAUDIO_OK {
-                return Err(CoreError::Output(format!("pause AAudio : {}", result_text(api, r))));
+                return Err(CoreError::Output(crate::i18n::tf("aaudio_pause_failed", &[&result_text(api, r)])));
             }
             let next = self.wait_state(api, AAUDIO_STREAM_STATE_PAUSING);
             if next != AAUDIO_STREAM_STATE_PAUSED {
-                return Err(CoreError::Output(format!("pause AAudio inachevée (état {next})")));
+                return Err(CoreError::Output(crate::i18n::tf("aaudio_pause_incomplete", &[&next])));
             }
         }
         Ok(())

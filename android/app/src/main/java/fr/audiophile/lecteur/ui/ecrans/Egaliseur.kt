@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,12 +46,26 @@ import kotlin.math.pow
 
 private const val PERSONNALISE = "Personnalisé"
 
+/** Nom affiché d'un préréglage : l'identifiant (enregistré dans les réglages) reste fixe. */
+fun nomPrereglage(id: String): String = when (id) {
+    "Plat" -> tr(R.string.eq_flat)
+    "Basses renforcées" -> tr(R.string.eq_bass_boost)
+    "Aigus renforcés" -> tr(R.string.eq_treble_boost)
+    "Voix" -> tr(R.string.eq_vocal)
+    "Classique" -> tr(R.string.eq_classical)
+    "Électro" -> tr(R.string.eq_electro)
+    "Acoustique" -> tr(R.string.eq_acoustic)
+    "Écoute nocturne" -> tr(R.string.eq_night)
+    PERSONNALISE -> tr(R.string.eq_custom)
+    else -> id
+}
+
 /** Intervalle minimal entre deux applications en direct pendant un glissement. */
 private const val INTERVALLE_DIRECT_MS = 40L
 
 private fun libelleFrequence(f: Float): String =
-    if (f >= 1000f) String.format(Locale.FRANCE, if (f % 1000f == 0f) "%.0f kHz" else "%.1f kHz", f / 1000f)
-    else String.format(Locale.FRANCE, "%.0f Hz", f)
+    if (f >= 1000f) String.format(Locale.getDefault(), if (f % 1000f == 0f) "%.0f kHz" else "%.1f kHz", f / 1000f)
+    else String.format(Locale.getDefault(), "%.0f Hz", f)
 
 /** Fréquences (échelle logarithmique 20 Hz – 20 kHz) de la courbe affichée. */
 private val FREQUENCES = (0 until 96).map { i -> (20.0 * 1000.0.pow(i / 95.0)).toFloat() }
@@ -90,13 +106,13 @@ fun EcranEgaliseur() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        BarreRetour("Égaliseur")
+        BarreRetour(tr(R.string.equalizer))
         if (r == null) return@Column
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 LigneInterrupteur(
-                    "Activer l'égaliseur",
-                    "Égaliseur paramétrique 10 bandes calculé en double précision, appliqué en temps réel",
+                    tr(R.string.eq_enable),
+                    tr(R.string.eq_enable_desc),
                     r.eqEnabled,
                 ) { v -> maj(r.copy(eqEnabled = v)) }
             }
@@ -108,7 +124,7 @@ fun EcranEgaliseur() {
                         .fillMaxWidth()
                         .height(170.dp)
                         .padding(horizontal = MargeEcran, vertical = 8.dp)
-                        .semantics { contentDescription = "Courbe de réponse de l'égaliseur" },
+                        .semantics { contentDescription = tr(R.string.eq_curve) },
                 ) {
                     val h = size.height
                     val w = size.width
@@ -145,17 +161,17 @@ fun EcranEgaliseur() {
                                     setAudioSettings(n)
                                 }
                             },
-                            label = { Text(nom) },
+                            label = { Text(nomPrereglage(nom)) },
                             modifier = Modifier.padding(end = 8.dp),
                         )
                     }
                     if (r.eqPreset == PERSONNALISE) {
-                        item { FilterChip(selected = true, onClick = {}, label = { Text(PERSONNALISE) }) }
+                        item { FilterChip(selected = true, onClick = {}, label = { Text(nomPrereglage(PERSONNALISE)) }) }
                     }
                 }
             }
             item {
-                Bande("Préamplification", r.eqPreampDb) { v, fin ->
+                Bande(tr(R.string.preamp), r.eqPreampDb) { v, fin ->
                     maj(r.copy(eqPreampDb = v), fin)
                 }
             }
@@ -177,10 +193,10 @@ fun EcranEgaliseur() {
                             s = n
                             setAudioSettings(n)
                         }
-                    }) { Text("Réinitialiser") }
+                    }) { Text(tr(R.string.reset)) }
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "Astuce : une préamplification négative évite la saturation lorsque des bandes sont rehaussées.",
+                        tr(R.string.eq_tip),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -196,7 +212,7 @@ private fun Bande(titre: String, valeur: Float, onChange: (Float, Boolean) -> Un
     Column(Modifier.padding(horizontal = MargeEcran, vertical = 2.dp)) {
         Row {
             Text(titre, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(String.format(Locale.FRANCE, "%+.1f dB", v), color = MaterialTheme.colorScheme.primary)
+            Text(String.format(Locale.getDefault(), "%+.1f dB", v), color = MaterialTheme.colorScheme.primary)
         }
         Slider(
             value = v,
@@ -207,7 +223,7 @@ private fun Bande(titre: String, valeur: Float, onChange: (Float, Boolean) -> Un
             onValueChangeFinished = { onChange(v, true) },
             valueRange = -12f..12f,
             steps = 47,
-            modifier = Modifier.semantics { contentDescription = "$titre, gain" },
+            modifier = Modifier.semantics { contentDescription = tr(R.string.band_gain, titre) },
         )
     }
 }

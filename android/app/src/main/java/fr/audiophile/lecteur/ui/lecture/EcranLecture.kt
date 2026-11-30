@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.lecture
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -173,26 +175,26 @@ fun EcranLecture(onFermer: () -> Unit) {
     // (paysage : pochette ou paroles à gauche, commandes à droite).
     val entete: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onFermer) { Icon(Icons.Rounded.KeyboardArrowDown, "Réduire le lecteur", tint = texte) }
+            IconButton(onClick = onFermer) { Icon(Icons.Rounded.KeyboardArrowDown, tr(R.string.collapse_player), tint = texte) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("LECTURE EN COURS", style = MaterialTheme.typography.labelSmall, color = texte.copy(alpha = 0.7f))
+                Text(tr(R.string.now_playing_caps), style = MaterialTheme.typography.labelSmall, color = texte.copy(alpha = 0.7f))
                 Text(
                     t.album,
                     style = MaterialTheme.typography.bodySmall,
                     color = texte,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(enabled = t.albumKey.isNotEmpty(), onClickLabel = "Aller à l'album") {
+                    modifier = Modifier.clickable(enabled = t.albumKey.isNotEmpty(), onClickLabel = tr(R.string.go_to_album)) {
                         nav.navigate(Routes.album(t.albumKey))
                     },
                 )
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Plus d'options", tint = texte) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.more_options), tint = texte) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (t.albumKey.isNotEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("Aller à l'album") },
+                            text = { Text(tr(R.string.go_to_album)) },
                             leadingIcon = { Icon(Icons.Rounded.Album, null) },
                             onClick = {
                                 menu = false
@@ -201,7 +203,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Égaliseur") },
+                        text = { Text(tr(R.string.equalizer)) },
                         leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
                         onClick = {
                             menu = false
@@ -209,7 +211,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Minuterie de mise en veille") },
+                        text = { Text(tr(R.string.sleep_timer)) },
                         leadingIcon = { Icon(Icons.Rounded.Bedtime, null) },
                         onClick = {
                             menu = false
@@ -217,7 +219,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Mode OLED") },
+                        text = { Text(tr(R.string.oled_mode)) },
                         leadingIcon = { Icon(Icons.Rounded.Contrast, null) },
                         onClick = {
                             menu = false
@@ -275,13 +277,13 @@ fun EcranLecture(onFermer: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    t.artist.ifEmpty { "Artiste inconnu" },
+                    t.artist.ifEmpty { tr(R.string.unknown_artist) },
                     style = MaterialTheme.typography.titleMedium,
                     color = texte.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClickLabel = "Aller à l'artiste") {
-                        nav.navigate(Routes.artiste(t.albumArtist.ifEmpty { t.artist }.ifEmpty { "Artiste inconnu" }))
+                    modifier = Modifier.clickable(onClickLabel = tr(R.string.go_to_artist)) {
+                        nav.navigate(Routes.artiste(t.albumArtist.ifEmpty { t.artist }.ifEmpty { tr(R.string.unknown_artist) }))
                     },
                 )
             }
@@ -292,7 +294,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                 }) {
                     Icon(
                         if (favori) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (favori) "Retirer des favoris" else "Ajouter aux favoris",
+                        if (favori) tr(R.string.remove_favorite) else tr(R.string.add_favorite),
                         tint = if (favori) accent else texte,
                     )
                 }
@@ -304,7 +306,7 @@ fun EcranLecture(onFermer: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp)
-                .clickable(onClickLabel = "Afficher le trajet du signal") { feuilleSignal = true },
+                .clickable(onClickLabel = tr(R.string.show_signal_path)) { feuilleSignal = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -342,16 +344,16 @@ fun EcranLecture(onFermer: () -> Unit) {
             val aleatoire = etat?.shuffle == true
             IconButton(
                 onClick = { Moteur.lancer { setShuffle(!aleatoire) } },
-                modifier = Modifier.semantics { stateDescription = if (aleatoire) "Activée" else "Désactivée" },
+                modifier = Modifier.semantics { stateDescription = if (aleatoire) tr(R.string.enabled_f) else tr(R.string.disabled_f) },
             ) {
                 Icon(
                     Icons.Rounded.Shuffle,
-                    "Lecture aléatoire",
+                    tr(R.string.shuffle),
                     tint = if (aleatoire) accent else texte.copy(alpha = 0.7f),
                 )
             }
             IconButton(onClick = { Moteur.lancer { previous() } }, modifier = Modifier.size(60.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Morceau précédent", Modifier.size(40.dp), tint = texte)
+                Icon(Icons.Rounded.SkipPrevious, tr(R.string.prev_track), Modifier.size(40.dp), tint = texte)
             }
             FilledIconButton(
                 onClick = {
@@ -361,10 +363,10 @@ fun EcranLecture(onFermer: () -> Unit) {
                 modifier = Modifier.size(78.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = texte, contentColor = Color.Black),
             ) {
-                Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) "Pause" else "Lecture", Modifier.size(44.dp))
+                Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play), Modifier.size(44.dp))
             }
             IconButton(onClick = { Moteur.lancer { next() } }, modifier = Modifier.size(60.dp)) {
-                Icon(Icons.Rounded.SkipNext, "Morceau suivant", Modifier.size(40.dp), tint = texte)
+                Icon(Icons.Rounded.SkipNext, tr(R.string.next_track), Modifier.size(40.dp), tint = texte)
             }
             val rep = etat?.repeat ?: RepeatMode.DESACTIVE
             IconButton(onClick = {
@@ -378,9 +380,9 @@ fun EcranLecture(onFermer: () -> Unit) {
                 Icon(
                     if (rep == RepeatMode.UN) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     when (rep) {
-                        RepeatMode.DESACTIVE -> "Répétition désactivée"
-                        RepeatMode.TOUT -> "Répéter tout"
-                        RepeatMode.UN -> "Répéter le morceau"
+                        RepeatMode.DESACTIVE -> tr(R.string.repeat_off)
+                        RepeatMode.TOUT -> tr(R.string.repeat_all)
+                        RepeatMode.UN -> tr(R.string.repeat_one)
                     },
                     tint = if (rep != RepeatMode.DESACTIVE) accent else texte.copy(alpha = 0.7f),
                 )
@@ -398,26 +400,26 @@ fun EcranLecture(onFermer: () -> Unit) {
             IconButton(onClick = { paroles = !paroles }) {
                 Icon(
                     Icons.Rounded.Lyrics,
-                    if (paroles) "Masquer les paroles" else "Afficher les paroles",
+                    if (paroles) tr(R.string.hide_lyrics) else tr(R.string.show_lyrics),
                     tint = if (paroles) accent else texte.copy(alpha = 0.8f),
                 )
             }
             IconButton(onClick = { feuilleSignal = true }) {
-                Icon(Icons.Rounded.Speaker, "Trajet du signal et sortie audio", tint = texte.copy(alpha = 0.8f))
+                Icon(Icons.Rounded.Speaker, tr(R.string.signal_path_output), tint = texte.copy(alpha = 0.8f))
             }
             val actif = etat?.sleepTimerEndMs != null || etat?.sleepEndOfTrack == true
             IconButton(onClick = { minuterie = true }) {
                 Icon(
                     Icons.Rounded.Bedtime,
-                    if (actif) "Minuterie de mise en veille (active)" else "Minuterie de mise en veille",
+                    if (actif) tr(R.string.sleep_timer_active) else tr(R.string.sleep_timer),
                     tint = if (actif) accent else texte.copy(alpha = 0.8f),
                 )
             }
             IconButton(onClick = { nav.navigate(Routes.OLED) { launchSingleTop = true } }) {
-                Icon(Icons.Rounded.Contrast, "Mode OLED : écran noir minimal", tint = texte.copy(alpha = 0.8f))
+                Icon(Icons.Rounded.Contrast, tr(R.string.oled_mode_desc), tint = texte.copy(alpha = 0.8f))
             }
             IconButton(onClick = { feuilleFile = true }) {
-                Icon(Icons.AutoMirrored.Rounded.QueueMusic, "File d'attente", tint = texte.copy(alpha = 0.8f))
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, tr(R.string.queue), tint = texte.copy(alpha = 0.8f))
             }
         }
     }
@@ -549,7 +551,7 @@ private fun PagerPochettes(
                     .shadow(24.dp, RoundedCornerShape(14.dp)),
                 taille = ArtSize.GRANDE,
                 forme = RoundedCornerShape(14.dp),
-                description = if (p == index) "Pochette de « $titre »" else element?.track?.let { "Pochette de « ${it.title} »" },
+                description = if (p == index) tr(R.string.artwork_of, titre) else element?.track?.let { tr(R.string.artwork_of, it.title) },
             )
         }
     }
@@ -604,8 +606,8 @@ private fun BarreProgression(position: State<Long>, duree: Long, texte: Color, a
                     inactiveTrackColor = texte.copy(alpha = 0.25f),
                 ),
                 modifier = Modifier.semantics {
-                    contentDescription = "Position dans le morceau"
-                    stateDescription = "${formatDuree(affiche)} sur ${formatDuree(duree)}"
+                    contentDescription = tr(R.string.position_in_track)
+                    stateDescription = tr(R.string.position_of, formatDuree(affiche), formatDuree(duree))
                 },
             )
             Row {

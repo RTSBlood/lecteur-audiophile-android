@@ -53,7 +53,7 @@ impl Default for NullDriver {
 
 impl AoDriver for NullDriver {
     fn name(&self) -> &'static str {
-        "Sortie nulle"
+        crate::i18n::t("null_output")
     }
 
     fn open(&mut self, request: &OutputConfig, _exclusive: bool) -> Result<OutputConfig> {
@@ -66,7 +66,7 @@ impl AoDriver for NullDriver {
     fn info(&self) -> OutputInfo {
         let rate = self.config.as_ref().map(|c| c.rate).unwrap_or(0);
         OutputInfo {
-            api: "Sortie nulle".into(),
+            api: crate::i18n::t("null_output").into(),
             exclusive: true,
             low_latency: false,
             hw_rate: rate,
@@ -89,14 +89,14 @@ impl AoDriver for NullDriver {
         let shared = self
             .shared
             .clone()
-            .ok_or_else(|| CoreError::Output("sortie non initialisée".into()))?;
+            .ok_or_else(|| CoreError::Output(crate::i18n::t("output_not_initialized").into()))?;
         if self.thread.is_some() {
             return Ok(());
         }
         let mut state = self
             .state
             .take()
-            .ok_or_else(|| CoreError::Output("sortie non initialisée".into()))?;
+            .ok_or_else(|| CoreError::Output(crate::i18n::t("output_not_initialized").into()))?;
         self.running.store(true, Ordering::Release);
         let running = self.running.clone();
         let start_written = self.written;

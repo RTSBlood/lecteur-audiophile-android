@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.engine
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -93,14 +95,14 @@ object Capacites {
     }
 
     private fun nomSortie(d: AudioDeviceInfo?): String {
-        if (d == null) return "Sortie audio"
+        if (d == null) return tr(R.string.out_other)
         val type = when (typeSortie(d)) {
-            OutputKind.HAUT_PARLEUR -> "Haut-parleur"
-            OutputKind.FILAIRE -> "Casque filaire"
+            OutputKind.HAUT_PARLEUR -> tr(R.string.out_speaker)
+            OutputKind.FILAIRE -> tr(R.string.out_wired)
             OutputKind.BLUETOOTH -> "Bluetooth"
-            OutputKind.USB -> "DAC USB"
+            OutputKind.USB -> tr(R.string.out_usb_dac)
             OutputKind.HDMI -> "HDMI"
-            OutputKind.AUTRE -> "Sortie audio"
+            OutputKind.AUTRE -> tr(R.string.out_other)
         }
         val nom = d.productName?.toString().orEmpty()
         return if (nom.isBlank() || typeSortie(d) == OutputKind.HAUT_PARLEUR) type else "$type · $nom"

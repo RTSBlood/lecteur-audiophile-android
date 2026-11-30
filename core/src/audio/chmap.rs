@@ -313,9 +313,9 @@ impl ChMap {
     /// Nom lisible : « Mono », « Stéréo », « 5.1 », « 7.1.4 »…
     pub fn describe(&self) -> String {
         match self.num() {
-            0 => return "Aucun".into(),
+            0 => return crate::i18n::t("ch_none").into(),
             1 => return "Mono".into(),
-            2 if self.contains(FL) && self.contains(FR) => return "Stéréo".into(),
+            2 if self.contains(FL) && self.contains(FR) => return crate::i18n::t("ch_stereo").into(),
             _ => {}
         }
         let lfe = self.lfe_count();
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn describe_layouts() {
-        assert_eq!(ChMap::stereo().describe(), "Stéréo");
+        assert_eq!(ChMap::stereo().describe(), crate::i18n::t("ch_stereo"));
         assert_eq!(ChMap::from_channels(6).describe(), "5.1");
         assert_eq!(ChMap::from_channels(12).describe(), "7.1.4");
     }

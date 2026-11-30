@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.components
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -157,16 +159,16 @@ fun LigneMorceau(
             .heightIn(min = 64.dp)
             .combinedClickable(
                 onClick = onClick,
-                onClickLabel = "Lire",
+                onClickLabel = tr(R.string.play),
                 onLongClick = appuiLong(haptique, onMenu),
-                onLongClickLabel = "Options du morceau",
+                onLongClickLabel = tr(R.string.track_options),
             )
             .padding(start = MargeEcran, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
             numero != null -> Box(Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
-                if (enCours) Icon(Icons.Rounded.GraphicEq, "En cours", tint = MaterialTheme.colorScheme.primary)
+                if (enCours) Icon(Icons.Rounded.GraphicEq, tr(R.string.now_playing_short), tint = MaterialTheme.colorScheme.primary)
                 else Text(numero, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             afficherPochette -> {
@@ -178,7 +180,7 @@ fun LigneMorceau(
                                 .size(48.dp)
                                 .background(Color.Black.copy(alpha = 0.45f), MaterialTheme.shapes.small),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Rounded.GraphicEq, "En cours", tint = MaterialTheme.colorScheme.primary) }
+                        ) { Icon(Icons.Rounded.GraphicEq, tr(R.string.now_playing_short), tint = MaterialTheme.colorScheme.primary) }
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -195,11 +197,11 @@ fun LigneMorceau(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (favori) {
-                    Icon(Icons.Rounded.Favorite, "Favori", Modifier.size(12.dp), tint = MaterialTheme.colorScheme.secondary)
+                    Icon(Icons.Rounded.Favorite, tr(R.string.favorite), Modifier.size(12.dp), tint = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    listOf(t.artist.ifEmpty { "Artiste inconnu" }, t.album).filter { it.isNotEmpty() }.joinToString(" · "),
+                    listOf(t.artist.ifEmpty { tr(R.string.unknown_artist) }, t.album).filter { it.isNotEmpty() }.joinToString(" · "),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
@@ -218,7 +220,7 @@ fun LigneMorceau(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp),
         )
-        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreVert, "Plus d'options") }
+        IconButton(onClick = onMenu) { Icon(Icons.Rounded.MoreVert, tr(R.string.more_options)) }
     }
 }
 
@@ -243,7 +245,7 @@ fun BarreAlphabetique(
             onLettre(l)
         }
     }
-    Box(modifier.fillMaxHeight().semantics { contentDescription = "Défilement rapide par lettre" }) {
+    Box(modifier.fillMaxHeight().semantics { contentDescription = tr(R.string.fast_scroll) }) {
         Column(
             Modifier
                 .fillMaxHeight()

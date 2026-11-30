@@ -179,9 +179,9 @@ pub fn load(track: &Path, lyrics_dir: Option<&Path>, artist: &str, title: &str, 
         let Ok(bytes) = std::fs::read(&p) else { continue };
         let text = crate::demux::cue::decode_text(&bytes);
         let mut d = parse_lrc(&text);
-        d.source = format!(
-            "Fichier {}",
-            p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        d.source = crate::i18n::tf(
+            "lyrics_file",
+            &[&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()],
         );
         if d.synced {
             return Some(shift(d, start_ms));
@@ -196,9 +196,9 @@ pub fn load(track: &Path, lyrics_dir: Option<&Path>, artist: &str, title: &str, 
     if let Some(text) = crate::library::metadata::embedded_lyrics(track) {
         let mut d = parse_lrc(&text);
         d.source = if d.synced {
-            "Paroles intégrées synchronisées".into()
+            crate::i18n::t("lyrics_embedded_synced").into()
         } else {
-            "Paroles intégrées".into()
+            crate::i18n::t("lyrics_embedded").into()
         };
         if d.synced || plain_external.is_none() {
             return Some(shift(d, start_ms));

@@ -308,7 +308,7 @@ impl PlayerShared {
                 measured_position_ms: -1,
                 compensation_ms,
                 latency_ms: -1.0,
-                clock_source: "Sortie fermée".into(),
+                clock_source: crate::i18n::t("output_closed").into(),
                 timestamps_valid: 0,
                 timestamps_rejected: 0,
                 device_buffer_ms: 0.0,

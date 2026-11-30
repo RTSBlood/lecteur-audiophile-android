@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.components
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.trn
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -161,46 +164,46 @@ fun MenuMorceau(t: TrackInfo, onFermer: () -> Unit, nav: NavHostController?, ext
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            EnteteMenu(t.artKey, t.title, t.artist.ifEmpty { "Artiste inconnu" }, t.formatSummary, MaterialTheme.shapes.small)
+            EnteteMenu(t.artKey, t.title, t.artist.ifEmpty { tr(R.string.unknown_artist) }, t.formatSummary, MaterialTheme.shapes.small)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (t.id >= 0) {
-                ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, "Lire ensuite") {
+                ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, tr(R.string.play_next)) {
                     Moteur.lancer {
                         enqueue(listOf(t.id), true)
-                        Moteur.informer("« ${t.title} » sera lu ensuite")
+                        Moteur.informer(tr(R.string.will_play_next, t.title))
                     }
                     onFermer()
                 }
-                ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, "Ajouter à la file d'attente") {
+                ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, tr(R.string.add_to_queue)) {
                     Moteur.lancer {
                         enqueue(listOf(t.id), false)
-                        Moteur.informer("« ${t.title} » ajouté à la file d'attente")
+                        Moteur.informer(tr(R.string.added_to_queue, t.title))
                     }
                     onFermer()
                 }
-                ActionMenu(Icons.AutoMirrored.Rounded.PlaylistAdd, "Ajouter à une playlist…") { choixPlaylist = true }
+                ActionMenu(Icons.AutoMirrored.Rounded.PlaylistAdd, tr(R.string.add_to_playlist_ellipsis)) { choixPlaylist = true }
                 ActionMenu(
                     if (favori) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (favori) "Retirer des favoris" else "Ajouter aux favoris",
+                    if (favori) tr(R.string.remove_favorite) else tr(R.string.add_favorite),
                 ) {
                     Moteur.basculerFavori(t.id, !favori)
                     onFermer()
                 }
                 if (nav != null && t.albumKey.isNotEmpty()) {
-                    ActionMenu(Icons.Rounded.Album, "Aller à l'album") {
+                    ActionMenu(Icons.Rounded.Album, tr(R.string.go_to_album)) {
                         onFermer()
                         nav.navigate(Routes.album(t.albumKey))
                     }
                 }
                 if (nav != null) {
-                    ActionMenu(Icons.Rounded.Person, "Aller à l'artiste") {
+                    ActionMenu(Icons.Rounded.Person, tr(R.string.go_to_artist)) {
                         onFermer()
-                        nav.navigate(Routes.artiste(t.albumArtist.ifEmpty { t.artist }.ifEmpty { "Artiste inconnu" }))
+                        nav.navigate(Routes.artiste(t.albumArtist.ifEmpty { t.artist }.ifEmpty { tr(R.string.unknown_artist) }))
                     }
                 }
             }
             extra?.invoke(onFermer)
-            ActionMenu(Icons.Rounded.Info, "Informations techniques") { infos = true }
+            ActionMenu(Icons.Rounded.Info, tr(R.string.technical_info)) { infos = true }
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -218,23 +221,23 @@ fun MenuMorceau(t: TrackInfo, onFermer: () -> Unit, nav: NavHostController?, ext
 @Composable
 fun InfosTechniques(t: TrackInfo, onFermer: () -> Unit) {
     val lignes = buildList {
-        add("Format" to t.codec)
-        if (t.formatSummary.isNotEmpty()) add("Résumé" to t.formatSummary)
-        if (t.container.isNotEmpty()) add("Conteneur" to t.container.uppercase())
-        if (t.bits > 1u) add("Résolution" to "${t.bits} bits")
-        if (t.sampleRate > 0u) add("Fréquence" to "${t.sampleRate} Hz")
-        add("Canaux" to "${t.channels} (${t.channelLayout})")
-        if (t.bitrateKbps > 0u) add("Débit" to "${t.bitrateKbps} kb/s")
-        add("Durée" to formatDuree(t.durationMs))
-        if (t.badges.isNotEmpty()) add("Qualité" to t.badges.joinToString(", ") { libelleBadge(it) })
-        add("Écoutes" to t.playCount.toString())
-        add("Paroles" to if (t.hasLyrics) "Disponibles" else "Aucune")
-        add("Fichier" to t.path)
+        add(tr(R.string.info_format) to t.codec)
+        if (t.formatSummary.isNotEmpty()) add(tr(R.string.info_summary) to t.formatSummary)
+        if (t.container.isNotEmpty()) add(tr(R.string.info_container) to t.container.uppercase())
+        if (t.bits > 1u) add(tr(R.string.info_resolution) to tr(R.string.n_bits, t.bits.toString()))
+        if (t.sampleRate > 0u) add(tr(R.string.info_rate) to "${t.sampleRate} Hz")
+        add(tr(R.string.info_channels) to "${t.channels} (${t.channelLayout})")
+        if (t.bitrateKbps > 0u) add(tr(R.string.info_bitrate) to "${t.bitrateKbps} kb/s")
+        add(tr(R.string.info_duration) to formatDuree(t.durationMs))
+        if (t.badges.isNotEmpty()) add(tr(R.string.info_quality) to t.badges.joinToString(", ") { libelleBadge(it) })
+        add(tr(R.string.info_plays) to t.playCount.toString())
+        add(tr(R.string.info_lyrics) to if (t.hasLyrics) tr(R.string.available) else tr(R.string.none_f))
+        add(tr(R.string.info_file) to t.path)
     }
     AlertDialog(
         onDismissRequest = onFermer,
-        confirmButton = { TextButton(onClick = onFermer) { Text("Fermer") } },
-        title = { Text("Informations techniques") },
+        confirmButton = { TextButton(onClick = onFermer) { Text(tr(R.string.close)) } },
+        title = { Text(tr(R.string.technical_info)) },
         text = {
             LazyColumn {
                 items(lignes) { (k, v) ->
@@ -264,12 +267,12 @@ fun ChoixPlaylist(
         value = Moteur.lire(emptyList()) { playlists() }.filter { it.id != exclure }
     }
     if (nouvelle) {
-        DialogueNom("Nouvelle playlist", "", "Créer") { nom ->
+        DialogueNom(tr(R.string.new_playlist), "", tr(R.string.create)) { nom ->
             if (nom != null) {
                 Moteur.lancer {
                     val id = createPlaylist(nom)
                     ajouter(id)
-                    Moteur.informer("Ajouté à « $nom »")
+                    Moteur.informer(tr(R.string.added_to_playlist, nom))
                 }
             }
             nouvelle = false
@@ -279,8 +282,8 @@ fun ChoixPlaylist(
     }
     AlertDialog(
         onDismissRequest = onFermer,
-        confirmButton = { TextButton(onClick = onFermer) { Text("Annuler") } },
-        title = { Text("Ajouter à une playlist") },
+        confirmButton = { TextButton(onClick = onFermer) { Text(tr(R.string.cancel)) } },
+        title = { Text(tr(R.string.add_to_playlist)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 item {
@@ -293,7 +296,7 @@ fun ChoixPlaylist(
                     ) {
                         Icon(Icons.Rounded.Add, null)
                         Spacer(Modifier.width(12.dp))
-                        Text("Nouvelle playlist…")
+                        Text(tr(R.string.new_playlist_ellipsis))
                     }
                 }
                 items(listes, key = { it.id }) { p ->
@@ -303,7 +306,7 @@ fun ChoixPlaylist(
                             .clickable {
                                 Moteur.lancer {
                                     ajouter(p.id)
-                                    Moteur.informer("Ajouté à « ${p.name} »")
+                                    Moteur.informer(tr(R.string.added_to_playlist, p.name))
                                 }
                                 onFermer()
                             }
@@ -315,7 +318,7 @@ fun ChoixPlaylist(
                         Column {
                             Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                pluriel(p.trackCount.toInt(), "morceau", "morceaux"),
+                                trn(R.plurals.n_tracks, p.trackCount.toInt()),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -339,13 +342,13 @@ fun DialogueNom(titre: String, initial: String, valider: String, onResultat: (St
                 value = texte,
                 onValueChange = { texte = it },
                 singleLine = true,
-                label = { Text("Nom") },
+                label = { Text(tr(R.string.name)) },
             )
         },
         confirmButton = {
             TextButton(onClick = { onResultat(texte.trim()) }, enabled = texte.isNotBlank()) { Text(valider) }
         },
-        dismissButton = { TextButton(onClick = { onResultat(null) }) { Text("Annuler") } },
+        dismissButton = { TextButton(onClick = { onResultat(null) }) { Text(tr(R.string.cancel)) } },
     )
 }
 
@@ -357,7 +360,7 @@ fun DialogueConfirmation(titre: String, texte: String, valider: String, onResult
         title = { Text(titre) },
         text = { Text(texte) },
         confirmButton = { TextButton(onClick = { onResultat(true) }) { Text(valider) } },
-        dismissButton = { TextButton(onClick = { onResultat(false) }) { Text("Annuler") } },
+        dismissButton = { TextButton(onClick = { onResultat(false) }) { Text(tr(R.string.cancel)) } },
     )
 }
 
@@ -392,29 +395,29 @@ fun MenuCollection(c: CibleMenu, onFermer: () -> Unit, extra: (@Composable (ferm
         ) {
             EnteteMenu(c.artKey, c.titre, c.sousTitre, null, if (c.rond) CircleShape else MaterialTheme.shapes.small)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            ActionMenu(Icons.Rounded.PlayArrow, "Lire") {
+            ActionMenu(Icons.Rounded.PlayArrow, tr(R.string.play)) {
                 Moteur.lancer { playCollection(c.ensemble, false) }
                 onFermer()
             }
-            ActionMenu(Icons.Rounded.Shuffle, "Lecture aléatoire") {
+            ActionMenu(Icons.Rounded.Shuffle, tr(R.string.shuffle)) {
                 Moteur.lancer { playCollection(c.ensemble, true) }
                 onFermer()
             }
-            ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, "Lire ensuite") {
+            ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, tr(R.string.play_next)) {
                 Moteur.lancer {
                     enqueueCollection(c.ensemble, true)
-                    Moteur.informer("« ${c.titre} » sera lu ensuite")
+                    Moteur.informer(tr(R.string.will_play_next, c.titre))
                 }
                 onFermer()
             }
-            ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, "Ajouter à la file d'attente") {
+            ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, tr(R.string.add_to_queue)) {
                 Moteur.lancer {
                     enqueueCollection(c.ensemble, false)
-                    Moteur.informer("« ${c.titre} » ajouté à la file d'attente")
+                    Moteur.informer(tr(R.string.added_to_queue, c.titre))
                 }
                 onFermer()
             }
-            ActionMenu(Icons.AutoMirrored.Rounded.PlaylistAdd, "Ajouter à une playlist…") { choixPlaylist = true }
+            ActionMenu(Icons.AutoMirrored.Rounded.PlaylistAdd, tr(R.string.add_to_playlist_ellipsis)) { choixPlaylist = true }
             extra?.invoke(onFermer)
             Spacer(Modifier.height(12.dp))
         }
@@ -438,7 +441,7 @@ fun MenuAlbum(a: AlbumInfo, onFermer: () -> Unit) {
     val sousTitre = listOf(a.artist, if (a.year > 0u) a.year.toString() else "").filter { it.isNotEmpty() }.joinToString(" · ")
     MenuCollection(CibleMenu(TrackSet.Album(a.key), a.title, sousTitre, a.artKey), onFermer) { fermer ->
         if (a.artist.isNotEmpty()) {
-            ActionMenu(Icons.Rounded.Person, "Aller à l'artiste") {
+            ActionMenu(Icons.Rounded.Person, tr(R.string.go_to_artist)) {
                 fermer()
                 nav.navigate(Routes.artiste(a.artist))
             }
@@ -467,23 +470,23 @@ fun MenuDossier(chemin: String, nom: String, artKey: String?, detail: String, on
 /** Menu d'appui long d'une playlist intelligente. */
 @Composable
 fun MenuIntelligente(type: SmartPlaylist, titre: String, onFermer: () -> Unit) {
-    MenuCollection(CibleMenu(TrackSet.Intelligente(type), titre, "Playlist intelligente", null), onFermer)
+    MenuCollection(CibleMenu(TrackSet.Intelligente(type), titre, tr(R.string.smart_playlist), null), onFermer)
 }
 
 /** Menu d'appui long d'une playlist : lecture, plus renommer, exporter et supprimer. */
 @Composable
 fun MenuPlaylist(p: PlaylistInfo, gestion: GestionPlaylists, onFermer: () -> Unit) {
-    val detail = "${pluriel(p.trackCount.toInt(), "morceau", "morceaux")} · ${formatDureeLongue(p.durationMs)}"
+    val detail = "${trn(R.plurals.n_tracks, p.trackCount.toInt())} · ${formatDureeLongue(p.durationMs)}"
     MenuCollection(CibleMenu(TrackSet.Playlist(p.id), p.name, detail, p.artKey), onFermer) { fermer ->
-        ActionMenu(Icons.Rounded.Edit, "Renommer") {
+        ActionMenu(Icons.Rounded.Edit, tr(R.string.rename)) {
             fermer()
             gestion.renommer(p)
         }
-        ActionMenu(Icons.Rounded.FileUpload, "Exporter en M3U8") {
+        ActionMenu(Icons.Rounded.FileUpload, tr(R.string.export_m3u8)) {
             fermer()
             gestion.exporter(p)
         }
-        ActionMenu(Icons.Rounded.Delete, "Supprimer") {
+        ActionMenu(Icons.Rounded.Delete, tr(R.string.delete)) {
             fermer()
             gestion.supprimer(p)
         }
@@ -529,7 +532,7 @@ fun rememberGestionPlaylists(): GestionPlaylists {
             exportPlaylist(p.id, tmp.absolutePath)
             ctx.contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
             tmp.delete()
-            Moteur.informer("« ${p.name} » exportée")
+            Moteur.informer(tr(R.string.playlist_exported, p.name))
         }
     }
     SideEffect { gestion.lancerExport = { nom -> exporteur.launch(nom) } }
@@ -540,16 +543,16 @@ fun rememberGestionPlaylists(): GestionPlaylists {
 @Composable
 fun DialoguesPlaylists(gestion: GestionPlaylists, onSupprimee: (Long) -> Unit = {}) {
     gestion.aRenommer?.let { p ->
-        DialogueNom("Renommer la playlist", p.name, "Renommer") { nom ->
+        DialogueNom(tr(R.string.rename_playlist), p.name, tr(R.string.rename)) { nom ->
             gestion.aRenommer = null
             if (nom != null) Moteur.lancer { renamePlaylist(p.id, nom) }
         }
     }
     gestion.aSupprimer?.let { p ->
         DialogueConfirmation(
-            "Supprimer la playlist ?",
-            "« ${p.name} » sera supprimée. Les morceaux restent dans votre bibliothèque.",
-            "Supprimer",
+            tr(R.string.delete_playlist_q),
+            tr(R.string.delete_playlist_text, p.name),
+            tr(R.string.delete),
         ) { ok ->
             gestion.aSupprimer = null
             if (ok) {
@@ -581,7 +584,7 @@ fun PuceAppuiLong(
             Modifier
                 .combinedClickable(
                     role = Role.Button,
-                    onLongClickLabel = "Plus d'options",
+                    onLongClickLabel = tr(R.string.more_options),
                     onLongClick = appuiLong(haptique, onAppuiLong),
                     onClick = onToucher,
                 )

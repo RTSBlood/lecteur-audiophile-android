@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.trn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -92,22 +95,24 @@ import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
 import fr.audiophile.lecteur.ui.components.formatDureeLongue
 import fr.audiophile.lecteur.ui.components.paysageCompact
-import fr.audiophile.lecteur.ui.components.pluriel
 import fr.audiophile.lecteur.ui.CarteArrierePlan
 import fr.audiophile.lecteur.ui.Domaines
 import fr.audiophile.lecteur.ui.donnees
 import kotlinx.coroutines.launch
 
-private val ONGLETS = listOf("Accueil", "Titres", "Artistes", "Albums", "Genres", "Dossiers", "Playlists", "Favoris")
+private val ONGLETS get() = listOf(
+    tr(R.string.tab_home), tr(R.string.tab_tracks), tr(R.string.artists), tr(R.string.albums),
+    tr(R.string.tab_genres), tr(R.string.tab_folders), tr(R.string.tab_playlists), tr(R.string.tab_favorites),
+)
 
-val TITRES_INTELLIGENTS = mapOf(
-    SmartPlaylist.PLUS_ECOUTES to "Les plus écoutés",
-    SmartPlaylist.AJOUTS_RECENTS to "Ajouts récents",
-    SmartPlaylist.JAMAIS_ECOUTES to "Jamais écoutés",
-    SmartPlaylist.HAUTE_RESOLUTION to "Haute résolution",
-    SmartPlaylist.SON_IMMERSIF to "Son immersif",
-    SmartPlaylist.SANS_PERTE to "Sans perte",
-    SmartPlaylist.A_REDECOUVRIR to "À redécouvrir",
+val TITRES_INTELLIGENTS get() = mapOf(
+    SmartPlaylist.PLUS_ECOUTES to tr(R.string.smart_most_played),
+    SmartPlaylist.AJOUTS_RECENTS to tr(R.string.smart_recently_added),
+    SmartPlaylist.JAMAIS_ECOUTES to tr(R.string.smart_never_played),
+    SmartPlaylist.HAUTE_RESOLUTION to tr(R.string.smart_high_res),
+    SmartPlaylist.SON_IMMERSIF to tr(R.string.smart_immersive),
+    SmartPlaylist.SANS_PERTE to tr(R.string.smart_lossless),
+    SmartPlaylist.A_REDECOUVRIR to tr(R.string.smart_rediscover),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -135,8 +140,8 @@ fun EcranBibliotheque() {
         }
     }
     val actions: @Composable () -> Unit = {
-        IconButton(onClick = { nav.navigate(Routes.RECHERCHE) }) { Icon(Icons.Rounded.Search, "Rechercher") }
-        IconButton(onClick = { nav.navigate(Routes.REGLAGES) }) { Icon(Icons.Rounded.Settings, "Réglages") }
+        IconButton(onClick = { nav.navigate(Routes.RECHERCHE) }) { Icon(Icons.Rounded.Search, tr(R.string.search)) }
+        IconButton(onClick = { nav.navigate(Routes.REGLAGES) }) { Icon(Icons.Rounded.Settings, tr(R.string.settings)) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -150,7 +155,7 @@ fun EcranBibliotheque() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Bibliothèque",
+                    tr(R.string.library),
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     modifier = Modifier.padding(start = MargeEcran, end = 8.dp),
@@ -161,7 +166,7 @@ fun EcranBibliotheque() {
             HorizontalDivider()
         } else {
             TopAppBar(
-                title = { Text("Bibliothèque", style = MaterialTheme.typography.headlineSmall) },
+                title = { Text(tr(R.string.library), style = MaterialTheme.typography.headlineSmall) },
                 actions = { actions() },
                 // Les marges système sont déjà appliquées par l'échafaudage de Racine.
                 windowInsets = WindowInsets(0, 0, 0, 0),
@@ -202,9 +207,9 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
     if (stats != null && stats.tracks == 0u) {
         EtatVide(
             Icons.Rounded.LibraryMusic,
-            "Votre bibliothèque est vide",
-            "Ajoutez des dossiers de musique dans les réglages, puis lancez l'analyse.",
-            action = "Ouvrir les réglages",
+            tr(R.string.library_empty),
+            tr(R.string.library_empty_text),
+            action = tr(R.string.open_settings),
             onAction = { nav.navigate(Routes.REGLAGES) },
         )
         return
@@ -225,20 +230,20 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
                         Pochette(t.artKey, Modifier.size(72.dp), forme = MaterialTheme.shapes.medium)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Reprendre la lecture", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(tr(R.string.resume_playback), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(t.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         val joue = etat?.status == PlaybackStatus.LECTURE
                         FilledIconButton(onClick = { Moteur.lancer { toggle() } }) {
-                            Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) "Pause" else "Lecture")
+                            Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play))
                         }
                     }
                 }
             }
         }
         if (recents.isNotEmpty()) {
-            item { TitreSection("Écoutés récemment") }
+            item { TitreSection(tr(R.string.recently_played)) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
                     itemsIndexed(recents, key = { i, t -> "${t.id}-$i" }) { i, t ->
@@ -246,8 +251,8 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
                             Modifier
                                 .width(140.dp)
                                 .combinedClickable(
-                                    onClickLabel = "Lire",
-                                    onLongClickLabel = "Options du morceau",
+                                    onClickLabel = tr(R.string.play),
+                                    onLongClickLabel = tr(R.string.track_options),
                                     onLongClick = appuiLong(haptique) { menuMorceau = t },
                                     onClick = { lireDepuis(recents, i, ListContext.BIBLIOTHEQUE) },
                                 )
@@ -257,7 +262,7 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
                                 t.artKey,
                                 Modifier.fillMaxWidth().aspectRatio(1f),
                                 forme = MaterialTheme.shapes.medium,
-                                description = "Pochette de « ${t.title} »",
+                                description = tr(R.string.artwork_of, t.title),
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -269,8 +274,8 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
         }
         if (ajouts.isNotEmpty()) {
             item {
-                TitreSection("Ajouts récents") {
-                    TextButton(onClick = { allerA(3) }) { Text("Tout voir") }
+                TitreSection(tr(R.string.smart_recently_added)) {
+                    TextButton(onClick = { allerA(3) }) { Text(tr(R.string.see_all)) }
                 }
             }
             item {
@@ -279,7 +284,7 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
                 }
             }
         }
-        item { TitreSection("Playlists intelligentes") }
+        item { TitreSection(tr(R.string.smart_playlists)) }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = MargeEcran), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TITRES_INTELLIGENTS.entries.toList()) { (type, titre) ->
@@ -293,19 +298,19 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
         }
         stats?.let { s ->
             item {
-                TitreSection("Votre collection")
+                TitreSection(tr(R.string.your_collection))
                 Text(
                     listOf(
-                        pluriel(s.tracks.toInt(), "morceau", "morceaux"),
-                        pluriel(s.albums.toInt(), "album"),
-                        pluriel(s.artists.toInt(), "artiste"),
+                        trn(R.plurals.n_tracks, s.tracks.toInt()),
+                        trn(R.plurals.n_albums, s.albums.toInt()),
+                        trn(R.plurals.n_artists, s.artists.toInt()),
                         formatDureeLongue(s.totalDurationMs),
                     ).joinToString(" · "),
                     Modifier.padding(horizontal = MargeEcran),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "${s.hiresTracks} en haute résolution · ${s.losslessTracks} sans perte · ${s.immersiveTracks} en son immersif",
+                    tr(R.string.collection_stats, s.hiresTracks, s.losslessTracks, s.immersiveTracks),
                     Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -321,14 +326,14 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
 // Titres
 // ----------------------------------------------------------------------
 
-private val TRIS_TITRES = listOf(
-    TrackSort.TITRE to "Titre",
-    TrackSort.ARTISTE to "Artiste",
-    TrackSort.ALBUM to "Album",
-    TrackSort.DATE_AJOUT to "Date d'ajout",
-    TrackSort.DUREE to "Durée",
-    TrackSort.ANNEE to "Année",
-    TrackSort.ECOUTES to "Nombre d'écoutes",
+private val TRIS_TITRES get() = listOf(
+    TrackSort.TITRE to tr(R.string.sort_title),
+    TrackSort.ARTISTE to tr(R.string.sort_artist),
+    TrackSort.ALBUM to tr(R.string.sort_album),
+    TrackSort.DATE_AJOUT to tr(R.string.sort_date_added),
+    TrackSort.DUREE to tr(R.string.sort_duration),
+    TrackSort.ANNEE to tr(R.string.sort_year),
+    TrackSort.ECOUTES to tr(R.string.sort_plays),
 )
 
 @Composable
@@ -338,7 +343,7 @@ private fun OngletTitres() {
     val domaines = if (tri == TrackSort.ECOUTES) Domaines.HISTORIQUE else Domaines.MORCEAUX
     val morceaux = donnees(emptyList<TrackInfo>(), domaines, tri) { tracks(tri) }
     if (morceaux.isEmpty()) {
-        EtatVide(Icons.Rounded.LibraryMusic, "Aucun morceau", "Les morceaux analysés apparaîtront ici.")
+        EtatVide(Icons.Rounded.LibraryMusic, tr(R.string.no_tracks), tr(R.string.no_tracks_text))
         return
     }
     ListeMorceaux(
@@ -349,7 +354,7 @@ private fun OngletTitres() {
             item {
                 Row(Modifier.fillMaxWidth().padding(start = MargeEcran), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        pluriel(morceaux.size, "morceau", "morceaux"),
+                        trn(R.plurals.n_tracks, morceaux.size),
                         Modifier.weight(1f),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -376,7 +381,7 @@ private fun OngletArtistes() {
     var lettre by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<ArtistInfo?>(null) }
     if (artistes.isEmpty()) {
-        EtatVide(Icons.Rounded.Person, "Aucun artiste", "Les artistes de votre bibliothèque apparaîtront ici.")
+        EtatVide(Icons.Rounded.Person, tr(R.string.no_artists), tr(R.string.no_artists_text))
         return
     }
     Box(Modifier.fillMaxSize()) {
@@ -386,8 +391,8 @@ private fun OngletArtistes() {
                     Modifier
                         .fillMaxWidth()
                         .combinedClickable(
-                            onClickLabel = "Ouvrir l'artiste",
-                            onLongClickLabel = "Plus d'options",
+                            onClickLabel = tr(R.string.open_artist),
+                            onLongClickLabel = tr(R.string.more_options),
                             onLongClick = appuiLong(haptique) { menu = a },
                             onClick = { nav.navigate(Routes.artiste(a.name)) },
                         )
@@ -399,7 +404,7 @@ private fun OngletArtistes() {
                     Column(Modifier.weight(1f)) {
                         Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${pluriel(a.albumCount.toInt(), "album")} · ${pluriel(a.trackCount.toInt(), "morceau", "morceaux")}",
+                            "${trn(R.plurals.n_albums, a.albumCount.toInt())} · ${trn(R.plurals.n_tracks, a.trackCount.toInt())}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -422,7 +427,7 @@ private fun OngletArtistes() {
         }
     }
     menu?.let { a ->
-        val detail = "${pluriel(a.albumCount.toInt(), "album")} · ${pluriel(a.trackCount.toInt(), "morceau", "morceaux")}"
+        val detail = "${trn(R.plurals.n_albums, a.albumCount.toInt())} · ${trn(R.plurals.n_tracks, a.trackCount.toInt())}"
         MenuArtiste(a.name, a.artKey, detail) { menu = null }
     }
 }
@@ -431,11 +436,11 @@ private fun OngletArtistes() {
 // Albums
 // ----------------------------------------------------------------------
 
-private val TRIS_ALBUMS = listOf(
-    AlbumSort.TITRE to "Titre",
-    AlbumSort.ARTISTE to "Artiste",
-    AlbumSort.ANNEE to "Année",
-    AlbumSort.DATE_AJOUT to "Date d'ajout",
+private val TRIS_ALBUMS get() = listOf(
+    AlbumSort.TITRE to tr(R.string.sort_title),
+    AlbumSort.ARTISTE to tr(R.string.sort_artist),
+    AlbumSort.ANNEE to tr(R.string.sort_year),
+    AlbumSort.DATE_AJOUT to tr(R.string.sort_date_added),
 )
 
 @Composable
@@ -443,7 +448,7 @@ private fun OngletAlbums() {
     var tri by rememberSaveable { mutableStateOf(AlbumSort.ARTISTE) }
     val albums = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX, tri) { albums(tri) }
     if (albums.isEmpty()) {
-        EtatVide(Icons.Rounded.Album, "Aucun album", "Vos albums apparaîtront ici avec leur pochette.")
+        EtatVide(Icons.Rounded.Album, tr(R.string.no_albums), tr(R.string.no_albums_text))
         return
     }
     LazyVerticalGrid(
@@ -453,7 +458,7 @@ private fun OngletAlbums() {
     ) {
         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(pluriel(albums.size, "album"), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(trn(R.plurals.n_albums, albums.size), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 MenuTri(TRIS_ALBUMS, tri) { tri = it }
             }
         }
@@ -473,7 +478,7 @@ private fun OngletGenres() {
     val haptique = LocalHapticFeedback.current
     var menu by remember { mutableStateOf<GenreInfo?>(null) }
     if (genres.isEmpty()) {
-        EtatVide(Icons.Rounded.LibraryMusic, "Aucun genre", "Les genres sont lus dans les étiquettes de vos fichiers.")
+        EtatVide(Icons.Rounded.LibraryMusic, tr(R.string.no_genres), tr(R.string.no_genres_text))
         return
     }
     LazyVerticalGrid(
@@ -487,8 +492,8 @@ private fun OngletGenres() {
                     .padding(6.dp)
                     .clip(MaterialTheme.shapes.medium)
                     .combinedClickable(
-                        onClickLabel = "Ouvrir le genre",
-                        onLongClickLabel = "Plus d'options",
+                        onClickLabel = tr(R.string.open_genre),
+                        onLongClickLabel = tr(R.string.more_options),
                         onLongClick = appuiLong(haptique) { menu = g },
                         onClick = { nav.navigate(Routes.genre(g.name)) },
                     ),
@@ -503,7 +508,7 @@ private fun OngletGenres() {
                     ) {
                         Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            pluriel(g.trackCount.toInt(), "morceau", "morceaux"),
+                            trn(R.plurals.n_tracks, g.trackCount.toInt()),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -511,7 +516,7 @@ private fun OngletGenres() {
             }
         }
     }
-    menu?.let { g -> MenuGenre(g.name, g.artKey, pluriel(g.trackCount.toInt(), "morceau", "morceaux")) { menu = null } }
+    menu?.let { g -> MenuGenre(g.name, g.artKey, trn(R.plurals.n_tracks, g.trackCount.toInt())) { menu = null } }
 }
 
 // ----------------------------------------------------------------------
@@ -524,15 +529,15 @@ private fun OngletFavoris() {
     if (favoris.isEmpty()) {
         EtatVide(
             Icons.Rounded.Favorite,
-            "Aucun favori",
-            "Touchez le cœur dans le lecteur ou dans le menu d'un morceau pour l'ajouter ici.",
+            tr(R.string.no_favorites),
+            tr(R.string.no_favorites_text),
         )
         return
     }
     ListeMorceaux(favoris, ListContext.BIBLIOTHEQUE, entete = {
         item {
             Text(
-                pluriel(favoris.size, "favori"),
+                trn(R.plurals.n_favorites, favoris.size),
                 Modifier.padding(horizontal = MargeEcran, vertical = 8.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

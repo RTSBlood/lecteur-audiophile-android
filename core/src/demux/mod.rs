@@ -31,7 +31,7 @@ impl CodecPar {
             if p.is_null() {
                 return Err(CoreError::Ffmpeg {
                     context: "avcodec_parameters_alloc".into(),
-                    message: "mémoire insuffisante".into(),
+                    message: crate::i18n::t("out_of_memory").into(),
                 });
             }
             if let Err(e) = check(sys::avcodec_parameters_copy(p, src), "avcodec_parameters_copy") {
@@ -260,7 +260,7 @@ impl Demuxer {
                 return Err(if r == sys::averror(libc::ENOENT) {
                     CoreError::NotFound(path.to_string())
                 } else {
-                    ff::ff_error(&format!("ouverture de {path}"), r)
+                    ff::ff_error(&crate::i18n::tf("opening", &[&path]), r)
                 });
             }
             let close = |ctx: &mut *mut sys::AVFormatContext| sys::avformat_close_input(ctx);
@@ -281,7 +281,7 @@ impl Demuxer {
             );
             if idx < 0 {
                 close(&mut ctx);
-                return Err(CoreError::Unsupported(format!("aucune piste audio dans {path}")));
+                return Err(CoreError::Unsupported(crate::i18n::tf("no_audio_stream", &[&path])));
             }
             for i in 0..(*ctx).nb_streams {
                 if i as i32 != idx {
@@ -429,7 +429,7 @@ impl Demuxer {
             let r2 = unsafe {
                 sys::av_seek_frame(self.ctx, self.stream_index, ts, sys::AVSEEK_FLAG_BACKWARD as i32)
             };
-            check(r2, "recherche dans le fichier")?;
+            check(r2, crate::i18n::t("seeking_in_file"))?;
         }
         self.eof = false;
         Ok(())

@@ -143,7 +143,7 @@ pub struct Engine {
 }
 
 fn rg_db(gain: f32) -> String {
-    format!("{:+.1} dB", gain).replace('.', ",")
+    crate::i18n::dec(format!("{:+.1} dB", gain))
 }
 
 fn khz(rate: u32) -> String {
@@ -151,7 +151,7 @@ fn khz(rate: u32) -> String {
     if (k - k.round()).abs() < 1e-6 {
         format!("{} kHz", k.round() as u64)
     } else {
-        format!("{:.1} kHz", k).replace('.', ",")
+        crate::i18n::dec(format!("{:.1} kHz", k))
     }
 }
 
@@ -253,7 +253,7 @@ impl Engine {
             log::error!("panique dans le moteur de lecture : arrêt de la lecture");
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| self.stop_all()));
             (self.emit)(PlayerEvent::Error(
-                "Erreur interne du moteur de lecture : la lecture a été arrêtée.".into(),
+                crate::i18n::t("engine_internal_error").into(),
             ));
         }
     }
@@ -489,7 +489,7 @@ impl Engine {
                 // rééchantillonnage) : il exige le mixeur bit-perfect.
                 if !prepared.bit_perfect {
                     return Err(CoreError::Output(
-                        "le DSD natif (DoP) exige un DAC USB en mode bit-perfect (Android 14 et plus)".into(),
+                        crate::i18n::t("dop_requires_bitperfect").into(),
                     ));
                 }
                 wanted.format = match prepared.format {
@@ -559,7 +559,7 @@ impl Engine {
                 Err(e) => last = Some(e),
             }
         }
-        Err(last.unwrap_or_else(|| CoreError::Output("aucune sortie audio disponible".into())))
+        Err(last.unwrap_or_else(|| CoreError::Output(crate::i18n::t("no_audio_output").into())))
     }
 
     fn close_output(&mut self) {
@@ -944,7 +944,7 @@ impl Engine {
     fn open_pipeline(&self, entry: &QueueEntry) -> Result<TrackPipeline> {
         match TrackPipeline::open(entry.clone(), &self.settings, &self.caps) {
             Ok(p) => Ok(p),
-            Err(e) => Err(CoreError::Unsupported(format!("« {} » : {e}", entry.item.title))),
+            Err(e) => Err(CoreError::Unsupported(format!("\"{}\": {e}", entry.item.title))),
         }
     }
 
@@ -1037,7 +1037,7 @@ impl Engine {
         let cfg = self
             .ao_cfg
             .clone()
-            .ok_or_else(|| CoreError::Output("aucune sortie ouverte".into()))?;
+            .ok_or_else(|| CoreError::Output(crate::i18n::t("no_output_open").into()))?;
         self.binaural_wanted = target.binaural;
         if p.fixed_output().is_none() {
             p.set_target(output::target_for_output(&cfg, target.binaural));
@@ -1785,10 +1785,10 @@ impl Engine {
 
         let mut details = Vec::new();
         if info.is_dsd {
-            details.push(format!("{} MHz", format!("{:.4}", info.dsd_byte_rate as f64 * 8.0 / 1e6).replace('.', ",")));
+            details.push(format!("{} MHz", crate::i18n::dec(format!("{:.4}", info.dsd_byte_rate as f64 * 8.0 / 1e6))));
         } else {
             if info.bits > 0 {
-                details.push(format!("{} bits", info.bits));
+                details.push(crate::i18n::tf("bits", &[&info.bits]));
             }
             if info.sample_rate > 0 {
                 details.push(khz(info.sample_rate));
@@ -1822,9 +1822,9 @@ impl Engine {
         let mut processing = Vec::new();
         let mut altering = false;
         if info.is_dsd && kind != DecoderKind::Dop {
-            let mut step = format!("Conversion DSD → PCM {}", khz(src_rate));
+            let mut step = crate::i18n::tf("sp_dsd_to_pcm", &[&khz(src_rate)]);
             if self.settings.dsd_mode == DsdMode::Dop {
-                step.push_str(" (DSD natif indisponible : activez le mode bit-perfect USB, Android 14+, avec un DAC compatible)");
+                step.push_str(&format!(" ({})", crate::i18n::t("sp_dsd_native_unavailable")));
             }
             processing.push(step);
             altering = true;
@@ -1842,17 +1842,13 @@ impl Engine {
             let target = p.target();
             let binaural = target.map(|t| t.binaural).unwrap_or(false) && src_layout.num() > 2;
             if binaural {
-                processing.push(format!("Virtualisation binaurale {} → casque", src_layout.describe()));
+                processing.push(crate::i18n::tf("sp_binaural", &[&src_layout.describe()]));
                 altering = true;
             } else if src_layout.num() > cfg.channels() {
-                processing.push(format!(
-                    "Mélange descendant {} → {}",
-                    src_layout.describe(),
-                    cfg.chmap.describe()
-                ));
+                processing.push(crate::i18n::tf("sp_downmix", &[&src_layout.describe(), &cfg.chmap.describe()]));
                 altering = true;
             } else if src_layout.num() < cfg.channels() && src_layout.num() > 1 {
-                processing.push(format!("Répartition {} → {}", src_layout.describe(), cfg.chmap.describe()));
+                processing.push(crate::i18n::tf("sp_upmix", &[&src_layout.describe(), &cfg.chmap.describe()]));
                 altering = true;
             }
             // Une source mono copiée sur deux voies n'est pas modifiée : la
@@ -1860,41 +1856,39 @@ impl Engine {
             let eq_effectif = self.settings.eq_enabled
                 && (self.settings.eq_preamp_db.abs() >= 0.01 || self.settings.eq_bands.iter().any(|b| b.gain_db.abs() >= 0.01));
             if eq_effectif {
-                processing.push(format!("Égaliseur ({})", self.settings.eq_preset));
+                processing.push(crate::i18n::tf("sp_eq", &[&crate::audio::filter::eq::preset_label(&self.settings.eq_preset)]));
                 altering = true;
             }
             if self.settings.crossfeed != CrossfeedLevel::Desactive && cfg.channels() == 2 {
                 let lvl = match self.settings.crossfeed {
-                    CrossfeedLevel::Leger => "léger",
-                    CrossfeedLevel::Moyen => "moyen",
-                    _ => "fort",
+                    CrossfeedLevel::Leger => crate::i18n::t("crossfeed_light"),
+                    CrossfeedLevel::Moyen => crate::i18n::t("crossfeed_medium"),
+                    _ => crate::i18n::t("crossfeed_strong"),
                 };
-                processing.push(format!("Crossfeed {lvl}"));
+                processing.push(crate::i18n::tf("sp_crossfeed", &[&lvl]));
                 altering = true;
             }
             if self.volume_level < 0.999 {
-                processing.push(format!("Volume logiciel {} %", (self.volume_level * 100.0).round() as i32));
+                processing.push(crate::i18n::tf("sp_volume", &[&((self.volume_level * 100.0).round() as i32)]));
                 altering = true;
             }
             if self.duck {
-                processing.push("Atténuation (notification en cours)".into());
+                processing.push(crate::i18n::t("sp_ducking").into());
                 altering = true;
             }
             if self.settings.limiter && self.clip_possible() {
-                processing.push("Limiteur anti-saturation".into());
+                processing.push(crate::i18n::t("sp_limiter").into());
             }
             if self.settings.crossfade_ms > 0 {
-                processing.push(format!(
-                    "Fondu enchaîné {} s entre les morceaux",
-                    format!("{:.1}", self.settings.crossfade_ms as f64 / 1000.0).replace('.', ",")
+                processing.push(crate::i18n::tf(
+                    "sp_crossfade",
+                    &[&crate::i18n::dec(format!("{:.1}", self.settings.crossfade_ms as f64 / 1000.0))],
                 ));
             }
             if info.lossless && info.bits > cfg.format.exact_bits() {
-                processing.push(format!(
-                    "Précision réduite : {} bits → {} bits ({})",
-                    info.bits,
-                    cfg.format.exact_bits(),
-                    cfg.format.label()
+                processing.push(crate::i18n::tf(
+                    "sp_reduced_precision",
+                    &[&info.bits, &cfg.format.exact_bits(), &cfg.format.label()],
                 ));
                 altering = true;
             }
@@ -1912,28 +1906,25 @@ impl Engine {
                 self.caps.spatializer_stereo
             };
         if spatialized {
-            processing.push(format!("Audio spatial Android ({})", cfg.chmap.describe()));
+            processing.push(crate::i18n::tf("sp_spatial", &[&cfg.chmap.describe()]));
             altering = true;
         }
 
         let resampling = if app_resampled && android_resamples {
-            format!(
-                "Rééchantillonnage par l'application : {} → {}, puis par le mixeur Android : {} → {}",
-                khz(src_rate),
-                khz(cfg.rate),
-                khz(cfg.rate),
-                khz(hw_rate)
+            crate::i18n::tf(
+                "rs_app_then_android",
+                &[&khz(src_rate), &khz(cfg.rate), &khz(cfg.rate), &khz(hw_rate)],
             )
         } else if app_resampled {
-            format!("Rééchantillonnage par l'application : {} → {}", khz(src_rate), khz(cfg.rate))
+            crate::i18n::tf("rs_app", &[&khz(src_rate), &khz(cfg.rate)])
         } else if android_resamples {
-            format!("Rééchantillonnage par le mixeur Android : {} → {}", khz(cfg.rate), khz(hw_rate))
+            crate::i18n::tf("rs_android", &[&khz(cfg.rate), &khz(hw_rate)])
         } else if cfg.content == ContentKind::Passthrough {
-            "Aucun (flux compressé transmis tel quel)".into()
+            crate::i18n::t("rs_passthrough").into()
         } else if hw_rate == 0 && !direct {
-            "Possible dans le mixeur Android (fréquence matérielle inconnue avant Android 14)".into()
+            crate::i18n::t("rs_maybe_android").into()
         } else {
-            format!("Aucun rééchantillonnage : {} de bout en bout", khz(cfg.rate))
+            crate::i18n::tf("rs_none", &[&khz(cfg.rate)])
         };
 
         // Le DSD converti en PCM est déjà compté comme traitement (`altering`).
@@ -1951,13 +1942,13 @@ impl Engine {
         };
 
         let output_mode = if cfg.content == ContentKind::Passthrough {
-            "Bitstream direct (IEC 61937)".to_string()
+            crate::i18n::t("om_bitstream").to_string()
         } else if self.prepared.bit_perfect {
-            "Mixeur USB bit-perfect (Android 14+)".to_string()
+            crate::i18n::t("om_usb_bitperfect").to_string()
         } else if info_out.exclusive {
-            "Exclusif (MMAP), sans mixeur".to_string()
+            crate::i18n::t("om_exclusive").to_string()
         } else {
-            "Partagé (mixeur Android)".to_string()
+            crate::i18n::t("om_shared").to_string()
         };
         Some(SignalPath {
             source_format: info.codec_label(),
@@ -1981,9 +1972,9 @@ impl Engine {
             hardware_format: info_out
                 .hw_format
                 .map(|f| f.label().to_string())
-                .unwrap_or_else(|| "inconnu".into()),
+                .unwrap_or_else(|| crate::i18n::t("unknown").into()),
             output_channels: if cfg.content == ContentKind::Passthrough {
-                format!("{} canaux IEC 61937", cfg.channels())
+                crate::i18n::tf("iec_channels", &[&cfg.channels()])
             } else {
                 cfg.chmap.describe()
             },

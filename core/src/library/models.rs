@@ -22,7 +22,7 @@ impl AudioBadge {
             AudioBadge::DtsX => "DTS:X",
             AudioBadge::Dts => "DTS",
             AudioBadge::Dsd => "DSD",
-            AudioBadge::Multicanal => "Multicanal",
+            AudioBadge::Multicanal => crate::i18n::t("badge_multichannel"),
         }
     }
 }
@@ -195,13 +195,13 @@ pub enum SmartPlaylist {
 impl SmartPlaylist {
     pub fn title(self) -> &'static str {
         match self {
-            SmartPlaylist::PlusEcoutes => "Les plus écoutés",
-            SmartPlaylist::AjoutsRecents => "Ajouts récents",
-            SmartPlaylist::JamaisEcoutes => "Jamais écoutés",
-            SmartPlaylist::HauteResolution => "Haute résolution",
-            SmartPlaylist::SonImmersif => "Son immersif",
-            SmartPlaylist::SansPerte => "Sans perte",
-            SmartPlaylist::ARedecouvrir => "À redécouvrir",
+            SmartPlaylist::PlusEcoutes => crate::i18n::t("smart_most_played"),
+            SmartPlaylist::AjoutsRecents => crate::i18n::t("smart_recently_added"),
+            SmartPlaylist::JamaisEcoutes => crate::i18n::t("smart_never_played"),
+            SmartPlaylist::HauteResolution => crate::i18n::t("smart_high_res"),
+            SmartPlaylist::SonImmersif => crate::i18n::t("smart_immersive"),
+            SmartPlaylist::SansPerte => crate::i18n::t("smart_lossless"),
+            SmartPlaylist::ARedecouvrir => crate::i18n::t("smart_rediscover"),
         }
     }
 }

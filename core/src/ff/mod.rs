@@ -38,7 +38,7 @@ pub fn check(code: i32, context: &str) -> Result<i32> {
 }
 
 pub fn cstring(s: &str) -> Result<CString> {
-    CString::new(s).map_err(|_| CoreError::Invalid(format!("chaîne contenant un octet nul : {s}")))
+    CString::new(s).map_err(|_| CoreError::Invalid(crate::i18n::tf("nul_in_string", &[&s])))
 }
 
 /// Configure la verbosité des journaux FFmpeg (une seule fois).
@@ -64,7 +64,7 @@ impl Packet {
         if p.is_null() {
             return Err(CoreError::Ffmpeg {
                 context: "av_packet_alloc".into(),
-                message: "mémoire insuffisante".into(),
+                message: crate::i18n::t("out_of_memory").into(),
             });
         }
         Ok(Packet(p))
@@ -163,7 +163,7 @@ impl Frame {
         if p.is_null() {
             return Err(CoreError::Ffmpeg {
                 context: "av_frame_alloc".into(),
-                message: "mémoire insuffisante".into(),
+                message: crate::i18n::t("out_of_memory").into(),
             });
         }
         Ok(Frame(p))
@@ -325,7 +325,7 @@ impl ChLayout {
         let mut buf = [0 as libc::c_char; 128];
         unsafe {
             if sys::av_channel_layout_describe(&self.0, buf.as_mut_ptr(), buf.len()) < 0 {
-                return format!("{} canaux", self.nb_channels());
+                return crate::i18n::tf("n_channels", &[&self.nb_channels()]);
             }
             CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
         }
@@ -353,7 +353,7 @@ pub fn codec_name(id: sys::AVCodecID) -> String {
     unsafe {
         let p = sys::avcodec_get_name(id);
         if p.is_null() {
-            "inconnu".into()
+            crate::i18n::t("unknown").into()
         } else {
             CStr::from_ptr(p).to_string_lossy().into_owned()
         }

@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.ecrans
 
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.trn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -67,7 +70,6 @@ import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
 import fr.audiophile.lecteur.ui.components.formatDureeLongue
 import fr.audiophile.lecteur.ui.components.paysageCompact
-import fr.audiophile.lecteur.ui.components.pluriel
 import fr.audiophile.lecteur.ui.Domaines
 import fr.audiophile.lecteur.ui.donnees
 
@@ -78,7 +80,7 @@ fun BarreRetour(titre: String, actions: @Composable () -> Unit = {}) {
     TopAppBar(
         title = { Text(titre, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") }
+            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
         },
         actions = { actions() },
         // Barre plus basse en paysage : la hauteur va au contenu.
@@ -91,7 +93,7 @@ fun BarreRetour(titre: String, actions: @Composable () -> Unit = {}) {
 /** Bouton « Plus d'options » de la barre de titre, qui ouvre le menu de la collection affichée. */
 @Composable
 private fun BoutonOptions(onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(Icons.Rounded.MoreVert, "Plus d'options") }
+    IconButton(onClick = onClick) { Icon(Icons.Rounded.MoreVert, tr(R.string.more_options)) }
 }
 
 // ----------------------------------------------------------------------
@@ -117,7 +119,7 @@ fun EcranAlbum(cle: String) {
                     album?.artist ?: "",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(onClickLabel = "Aller à l'artiste") {
+                    modifier = Modifier.clickable(onClickLabel = tr(R.string.go_to_artist)) {
                         album?.artist?.let { nav.navigate(Routes.artiste(it)) }
                     },
                 )
@@ -125,7 +127,7 @@ fun EcranAlbum(cle: String) {
                     listOfNotNull(
                         album?.genre?.takeIf { it.isNotEmpty() },
                         album?.year?.takeIf { it > 0u }?.toString(),
-                        pluriel(morceaux.size, "morceau", "morceaux"),
+                        trn(R.plurals.n_tracks, morceaux.size),
                         formatDureeLongue(morceaux.sumOf { it.durationMs }),
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
@@ -156,7 +158,7 @@ fun EcranAlbum(cle: String) {
                                 Modifier.size(150.dp),
                                 taille = ArtSize.GRANDE,
                                 forme = MaterialTheme.shapes.large,
-                                description = album?.let { "Pochette de « ${it.title} »" },
+                                description = album?.let { tr(R.string.artwork_of, it.title) },
                             )
                             Spacer(Modifier.width(20.dp))
                             Column(Modifier.weight(1f)) { infos(Alignment.Start, TextAlign.Start) }
@@ -173,7 +175,7 @@ fun EcranAlbum(cle: String) {
                                 Modifier.size(260.dp),
                                 taille = ArtSize.GRANDE,
                                 forme = MaterialTheme.shapes.large,
-                                description = album?.let { "Pochette de « ${it.title} »" },
+                                description = album?.let { tr(R.string.artwork_of, it.title) },
                             )
                             Spacer(Modifier.height(16.dp))
                             infos(Alignment.CenterHorizontally, TextAlign.Center)
@@ -184,7 +186,7 @@ fun EcranAlbum(cle: String) {
                 if (plusieursDisques) {
                     item {
                         Text(
-                            "Plusieurs disques",
+                            tr(R.string.multiple_discs),
                             Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -213,7 +215,7 @@ fun EcranArtiste(nom: String) {
         }
         val d = detail ?: return@Column
         val pochette = d.albums.firstOrNull()?.artKey ?: d.tracks.firstOrNull()?.artKey
-        val resume = "${pluriel(d.albums.size, "album")} · ${pluriel(d.tracks.size, "morceau", "morceaux")} · ${formatDureeLongue(d.totalDurationMs)}"
+        val resume = "${trn(R.plurals.n_albums, d.albums.size)} · ${trn(R.plurals.n_tracks, d.tracks.size)} · ${formatDureeLongue(d.totalDurationMs)}"
         ListeMorceaux(d.tracks, ListContext.COLLECTION, entete = {
             item {
                 if (compact) {
@@ -241,14 +243,14 @@ fun EcranArtiste(nom: String) {
             }
             item { BoutonsLecture(d.tracks) }
             if (d.albums.isNotEmpty()) {
-                item { TitreSection("Albums") }
+                item { TitreSection(tr(R.string.albums)) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
                         items(d.albums, key = { it.key }) { a -> CarteAlbum(a, Modifier.width(150.dp)) }
                     }
                 }
             }
-            item { TitreSection("Morceaux") }
+            item { TitreSection(tr(R.string.tracks)) }
         })
         if (menu) MenuArtiste(d.name, pochette, resume) { menu = false }
     }
@@ -262,7 +264,7 @@ fun EcranArtiste(nom: String) {
 fun EcranGenre(nom: String) {
     val morceaux = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, nom) { genreTracks(nom) }
     var menu by remember { mutableStateOf(false) }
-    val resume = "${pluriel(morceaux.size, "morceau", "morceaux")} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}"
+    val resume = "${trn(R.plurals.n_tracks, morceaux.size)} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}"
     Column(Modifier.fillMaxSize()) {
         BarreRetour(nom) {
             if (morceaux.isNotEmpty()) BoutonOptions { menu = true }
@@ -288,7 +290,7 @@ fun EcranGenre(nom: String) {
 @Composable
 fun EcranDossier(chemin: String?) {
     var menu by remember { mutableStateOf(false) }
-    val nom = chemin?.substringAfterLast('/') ?: "Dossiers"
+    val nom = chemin?.substringAfterLast('/') ?: tr(R.string.tab_folders)
     Column(Modifier.fillMaxSize()) {
         BarreRetour(nom) {
             if (chemin != null) BoutonOptions { menu = true }
@@ -308,7 +310,7 @@ fun ContenuDossier(chemin: String?) {
     val liste = donnees<FolderListing?>(null, Domaines.MORCEAUX, chemin) { folder(chemin) }
     val l = liste ?: return
     if (l.folders.isEmpty() && l.tracks.isEmpty()) {
-        EtatVide(Icons.Rounded.FolderOpen, "Dossier vide", "Aucun fichier audio n'a été trouvé ici.")
+        EtatVide(Icons.Rounded.FolderOpen, tr(R.string.empty_folder), tr(R.string.empty_folder_text))
         return
     }
     ListeMorceaux(l.tracks, ListContext.COLLECTION, numeros = false, entete = {
@@ -329,7 +331,7 @@ fun ContenuDossier(chemin: String?) {
                     )
                     IconButton(onClick = {
                         Moteur.lancer { playCollection(TrackSet.Dossier(chemin), false) }
-                    }) { Icon(Icons.Rounded.PlayArrow, "Lire tout le dossier") }
+                    }) { Icon(Icons.Rounded.PlayArrow, tr(R.string.play_whole_folder)) }
                 }
             }
         }
@@ -338,8 +340,8 @@ fun ContenuDossier(chemin: String?) {
                 Modifier
                     .fillMaxWidth()
                     .combinedClickable(
-                        onClickLabel = "Ouvrir le dossier",
-                        onLongClickLabel = "Plus d'options",
+                        onClickLabel = tr(R.string.open_folder),
+                        onLongClickLabel = tr(R.string.more_options),
                         onLongClick = appuiLong(haptique) { menu = f },
                         onClick = { nav.navigate(Routes.dossier(f.path)) },
                     )
@@ -351,7 +353,7 @@ fun ContenuDossier(chemin: String?) {
                 Column(Modifier.weight(1f)) {
                     Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        pluriel(f.trackCount.toInt(), "morceau", "morceaux"),
+                        trn(R.plurals.n_tracks, f.trackCount.toInt()),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -361,7 +363,7 @@ fun ContenuDossier(chemin: String?) {
         }
     })
     menu?.let { f ->
-        MenuDossier(f.path, f.name, f.artKey, pluriel(f.trackCount.toInt(), "morceau", "morceaux")) { menu = null }
+        MenuDossier(f.path, f.name, f.artKey, trn(R.plurals.n_tracks, f.trackCount.toInt())) { menu = null }
     }
 }
 
@@ -383,13 +385,13 @@ fun EcranPlaylistIntelligente(type: SmartPlaylist) {
             if (morceaux.isNotEmpty()) BoutonOptions { menu = true }
         }
         if (morceaux.isEmpty()) {
-            EtatVide(Icons.Rounded.FolderOpen, "Liste vide", "Aucun morceau ne correspond pour l'instant.")
+            EtatVide(Icons.Rounded.FolderOpen, tr(R.string.empty_list), tr(R.string.empty_list_text))
             return@Column
         }
         ListeMorceaux(morceaux, ListContext.COLLECTION, entete = {
             item {
                 Text(
-                    "${pluriel(morceaux.size, "morceau", "morceaux")} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}",
+                    "${trn(R.plurals.n_tracks, morceaux.size)} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}",
                     Modifier.padding(horizontal = MargeEcran, vertical = 4.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

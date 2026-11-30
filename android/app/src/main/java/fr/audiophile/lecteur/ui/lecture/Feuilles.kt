@@ -1,5 +1,8 @@
 package fr.audiophile.lecteur.ui.lecture
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.trn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -77,7 +80,6 @@ import fr.audiophile.lecteur.ui.components.appuiLong
 import fr.audiophile.lecteur.ui.components.emplacementReorganisable
 import fr.audiophile.lecteur.ui.components.formatDuree
 import fr.audiophile.lecteur.ui.components.formatDureeLongue
-import fr.audiophile.lecteur.ui.components.pluriel
 import fr.audiophile.lecteur.ui.components.poigneeReorganisation
 import fr.audiophile.lecteur.ui.components.rememberEtatReorganisation
 import kotlinx.coroutines.delay
@@ -118,10 +120,10 @@ fun FeuilleFile(onFermer: () -> Unit) {
         Column(Modifier.navigationBarsPadding()) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("File d'attente", style = MaterialTheme.typography.titleLarge)
+                    Text(tr(R.string.queue), style = MaterialTheme.typography.titleLarge)
                     val restant = etatFile?.remainingMs ?: 0L
                     Text(
-                        "${pluriel(longueur, "morceau", "morceaux")} · ${formatDureeLongue(restant)} restantes",
+                        tr(R.string.queue_summary, trn(R.plurals.n_tracks, longueur), formatDureeLongue(restant)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -131,7 +133,7 @@ fun FeuilleFile(onFermer: () -> Unit) {
                     onFermer()
                 }) {
                     Icon(Icons.Rounded.ClearAll, null)
-                    Text(" Vider")
+                    Text(" " + tr(R.string.clear_queue))
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -161,7 +163,7 @@ fun FeuilleFile(onFermer: () -> Unit) {
     }
     menu?.let { (index, t) ->
         MenuMorceau(t, onFermer = { menu = null }, nav = nav) { fermer ->
-            ActionMenu(Icons.Rounded.RemoveCircleOutline, "Retirer de la file d'attente") {
+            ActionMenu(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_queue)) {
                 Moteur.lancer { removeFromQueue(index.toUInt()) }
                 fermer()
             }
@@ -197,8 +199,8 @@ private fun LigneFile(
             .heightIn(min = 60.dp)
             .combinedClickable(
                 enabled = q != null && !reorg.actif,
-                onClickLabel = "Lire ce morceau",
-                onLongClickLabel = "Options du morceau",
+                onClickLabel = tr(R.string.play_this_track),
+                onLongClickLabel = tr(R.string.track_options),
                 onLongClick = appuiLong(haptique) { t?.let(onMenu) },
                 onClick = { Moteur.lancer { jumpTo(src.toUInt()) } },
             )
@@ -206,13 +208,13 @@ private fun LigneFile(
                 // Équivalents du glisser-déposer pour TalkBack.
                 customActions = buildList {
                     if (src > 0) {
-                        add(CustomAccessibilityAction("Monter") {
+                        add(CustomAccessibilityAction(tr(R.string.move_up)) {
                             Moteur.lancer { moveInQueue(src.toUInt(), (src - 1).toUInt()) }
                             true
                         })
                     }
                     if (src < longueur - 1) {
-                        add(CustomAccessibilityAction("Descendre") {
+                        add(CustomAccessibilityAction(tr(R.string.move_down)) {
                             Moteur.lancer { moveInQueue(src.toUInt(), (src + 1).toUInt()) }
                             true
                         })
@@ -230,7 +232,7 @@ private fun LigneFile(
                         .size(44.dp)
                         .background(Color.Black.copy(alpha = 0.45f), MaterialTheme.shapes.small),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.GraphicEq, "En cours", tint = MaterialTheme.colorScheme.primary) }
+                ) { Icon(Icons.Rounded.GraphicEq, tr(R.string.now_playing_short), tint = MaterialTheme.colorScheme.primary) }
             }
         }
         Spacer(Modifier.width(12.dp))
@@ -243,7 +245,7 @@ private fun LigneFile(
                 color = if (estCourant) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                t?.let { "${it.artist.ifEmpty { "Artiste inconnu" }} · ${formatDuree(it.durationMs)}" } ?: "",
+                t?.let { "${it.artist.ifEmpty { tr(R.string.unknown_artist) }} · ${formatDuree(it.durationMs)}" } ?: "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -254,7 +256,7 @@ private fun LigneFile(
         // son menu le permet.
         if (q != null && !estCourant) {
             IconButton(onClick = { Moteur.lancer { removeFromQueue(src.toUInt()) } }) {
-                Icon(Icons.Rounded.Close, "Retirer de la file")
+                Icon(Icons.Rounded.Close, tr(R.string.remove_from_queue_short))
             }
         }
         Box(
@@ -263,7 +265,7 @@ private fun LigneFile(
                 .poigneeReorganisation(reorg, emplacement),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.DragHandle, "Glisser pour déplacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.DragHandle, tr(R.string.drag_to_move), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -274,20 +276,20 @@ private fun LigneFile(
 
 fun libelleQualite(q: SignalQuality): String = when (q) {
     SignalQuality.BIT_PERFECT -> "Bit-perfect"
-    SignalQuality.TRANSPARENT -> "Sans traitement"
-    SignalQuality.TRAITE -> "Signal traité"
-    SignalQuality.BITSTREAM -> "Bitstream vers l'amplificateur"
+    SignalQuality.TRANSPARENT -> tr(R.string.q_transparent)
+    SignalQuality.TRAITE -> tr(R.string.q_processed)
+    SignalQuality.BITSTREAM -> tr(R.string.q_bitstream)
 }
 
 fun explicationQualite(q: SignalQuality): String = when (q) {
     SignalQuality.BIT_PERFECT ->
-        "Les échantillons de la source arrivent inchangés au convertisseur : aucun traitement, aucun rééchantillonnage, sortie directe."
+        tr(R.string.q_bitperfect_desc)
     SignalQuality.TRANSPARENT ->
-        "L'application ne modifie pas le signal, mais le mixeur d'Android peut encore le mélanger, l'atténuer ou le rééchantillonner."
+        tr(R.string.q_transparent_desc)
     SignalQuality.TRAITE ->
-        "Un traitement modifie les échantillons (égaliseur, gain, volume, rééchantillonnage, audio spatial…)."
+        tr(R.string.q_processed_desc)
     SignalQuality.BITSTREAM ->
-        "Le flux Dolby ou DTS est transmis compressé à l'amplificateur, qui le décode."
+        tr(R.string.q_bitstream_desc)
 }
 
 fun couleurQualite(q: SignalQuality): Color = when (q) {
@@ -299,7 +301,7 @@ fun couleurQualite(q: SignalQuality): Color = when (q) {
 
 private fun khz(hz: UInt): String {
     val k = hz.toDouble() / 1000.0
-    return if (k == Math.rint(k)) String.format(Locale.FRANCE, "%.0f kHz", k) else String.format(Locale.FRANCE, "%.1f kHz", k)
+    return if (k == Math.rint(k)) String.format(Locale.getDefault(), "%.0f kHz", k) else String.format(Locale.getDefault(), "%.1f kHz", k)
 }
 
 @Composable
@@ -333,7 +335,7 @@ private fun Fleche() {
 /** Position en minutes, secondes et millièmes (« 1:23,456 »). */
 private fun positionPrecise(ms: Long): String {
     val m = ms.coerceAtLeast(0)
-    return String.format(Locale.FRANCE, "%d:%02d,%03d", m / 60_000, (m / 1000) % 60, m % 1000)
+    return String.format(Locale.getDefault(), "%d:%02d,%03d", m / 60_000, (m / 1000) % 60, m % 1000)
 }
 
 /** Mesures en direct de la sortie, rafraîchies deux fois par seconde. */
@@ -348,34 +350,33 @@ private fun MesuresDirect() {
     val m = d ?: return
     if (!m.active) return
     Etape(
-        "Mesures en direct",
+        tr(R.string.live_measurements),
         buildList {
-            add("Position affichée : ${positionPrecise(m.positionMs)}")
+            add(tr(R.string.m_position_shown, positionPrecise(m.positionMs)))
             add(
                 if (m.measuredPositionMs >= 0) {
-                    "Position mesurée (horodatage) : ${positionPrecise(m.measuredPositionMs)}" +
-                        String.format(Locale.FRANCE, " · écart %+d ms", m.positionMs - m.measuredPositionMs)
+                    tr(R.string.m_position_measured, positionPrecise(m.measuredPositionMs), String.format(Locale.getDefault(), "%+d", m.positionMs - m.measuredPositionMs))
                 } else {
-                    "Position mesurée : en attente d'un horodatage"
+                    tr(R.string.m_position_waiting)
                 }
             )
             add(
-                if (m.latencyMs >= 0f) String.format(Locale.FRANCE, "Latence de sortie : %.0f ms", m.latencyMs)
-                else "Latence de sortie : en cours de mesure"
+                if (m.latencyMs >= 0f) tr(R.string.m_latency, String.format(Locale.getDefault(), "%.0f", m.latencyMs))
+                else tr(R.string.m_latency_measuring)
             )
-            if (m.compensationMs != 0) add(String.format(Locale.FRANCE, "Compensation de latence : %+d ms", m.compensationMs))
-            add("Horloge : ${m.clockSource}")
+            if (m.compensationMs != 0) add(tr(R.string.m_compensation, String.format(Locale.getDefault(), "%+d", m.compensationMs)))
+            add(tr(R.string.m_clock, m.clockSource))
             add(
                 String.format(
-                    Locale.FRANCE,
-                    "Tampon du périphérique : %.0f ms · tampon logiciel : %.0f ms",
+                    Locale.getDefault(),
+                    tr(R.string.m_buffers),
                     m.deviceBufferMs,
                     m.softwareBufferMs,
                 )
             )
-            add("Horodatages : ${m.timestampsValid} acceptés, ${m.timestampsRejected} refusés")
-            if (m.burstFrames > 0u) add("Rafale du périphérique : ${m.burstFrames} trames")
-            if (m.underruns > 0u) add("Interruptions du tampon : ${m.underruns}")
+            add(tr(R.string.m_timestamps, m.timestampsValid, m.timestampsRejected))
+            if (m.burstFrames > 0u) add(tr(R.string.m_burst, m.burstFrames))
+            if (m.underruns > 0u) add(tr(R.string.m_underruns, m.underruns))
         },
     )
 }
@@ -395,7 +396,7 @@ fun FeuilleSignal(onFermer: () -> Unit) {
                 .padding(bottom = 16.dp),
         ) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Trajet du signal", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(tr(R.string.signal_path), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (p != null) {
                     val c = couleurQualite(p.quality)
                     Text(
@@ -409,7 +410,7 @@ fun FeuilleSignal(onFermer: () -> Unit) {
                 }
             }
             if (p == null) {
-                Text("Aucune lecture en cours.", Modifier.padding(20.dp))
+                Text(tr(R.string.nothing_playing), Modifier.padding(20.dp))
                 return@Column
             }
             Text(
@@ -418,23 +419,23 @@ fun FeuilleSignal(onFermer: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Etape("Source", listOf(p.sourceFormat, p.sourceQuality, p.sourceDetails, "Conteneur : ${p.container}"))
+            Etape(tr(R.string.step_source), listOf(p.sourceFormat, p.sourceQuality, p.sourceDetails, tr(R.string.container_is, p.container)))
             Fleche()
-            Etape("Décodage", listOf(p.decoderLabel, p.decoderName))
+            Etape(tr(R.string.step_decoding), listOf(p.decoderLabel, p.decoderName))
             Fleche()
             Etape(
-                "Traitement",
-                if (p.processing.isEmpty()) listOf("Aucun traitement : les échantillons ne sont pas modifiés") else p.processing.map { "• $it" },
+                tr(R.string.step_processing),
+                if (p.processing.isEmpty()) listOf(tr(R.string.no_processing)) else p.processing.map { "• $it" },
             )
             Fleche()
-            Etape("Rééchantillonnage", listOf(p.resampling))
+            Etape(tr(R.string.step_resampling), listOf(p.resampling))
             Fleche()
             Etape(
-                "Sortie",
+                tr(R.string.step_output),
                 buildList {
                     add("${p.outputApi} · ${p.outputMode}")
                     add("${p.outputFormat} · ${khz(p.outputRate)} · ${p.outputChannels}")
-                    if (p.hardwareRate > 0u) add("Matériel : ${khz(p.hardwareRate)} · ${p.hardwareFormat}")
+                    if (p.hardwareRate > 0u) add(tr(R.string.hardware_is, khz(p.hardwareRate), p.hardwareFormat))
                     add(p.outputDevice)
                 },
             )
@@ -455,26 +456,26 @@ fun DialogueMinuterie(onFermer: () -> Unit) {
     AlertDialog(
         onDismissRequest = onFermer,
         icon = { Icon(Icons.Rounded.Bedtime, null) },
-        title = { Text("Minuterie de mise en veille") },
+        title = { Text(tr(R.string.sleep_timer)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 when {
                     fin != null -> Text(
-                        "Arrêt prévu à ${SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(fin))}, avec un fondu progressif.",
+                        tr(R.string.sleep_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(fin))),
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    finMorceau -> Text("Arrêt à la fin du morceau en cours.", color = MaterialTheme.colorScheme.primary)
+                    finMorceau -> Text(tr(R.string.sleep_end_of_track), color = MaterialTheme.colorScheme.primary)
                 }
                 listOf(5, 15, 30, 45, 60, 90, 120).forEach { m ->
                     TextButton(onClick = {
                         Moteur.lancer { setSleepTimer(m.toUInt(), false) }
                         onFermer()
-                    }) { Text(if (m < 60) "$m minutes" else if (m == 60) "1 heure" else "${m / 60} h ${if (m % 60 > 0) "${m % 60} min" else ""}".trim()) }
+                    }) { Text(if (m < 60) trn(R.plurals.n_minutes, m) else if (m == 60) tr(R.string.one_hour) else "${m / 60} h ${if (m % 60 > 0) "${m % 60} min" else ""}".trim()) }
                 }
                 TextButton(onClick = {
                     Moteur.lancer { setSleepTimer(0u, true) }
                     onFermer()
-                }) { Text("À la fin du morceau") }
+                }) { Text(tr(R.string.end_of_track)) }
             }
         },
         confirmButton = {
@@ -482,9 +483,9 @@ fun DialogueMinuterie(onFermer: () -> Unit) {
                 TextButton(onClick = {
                     Moteur.lancer { cancelSleepTimer() }
                     onFermer()
-                }) { Text("Désactiver") }
+                }) { Text(tr(R.string.turn_off)) }
             }
         },
-        dismissButton = { TextButton(onClick = onFermer) { Text("Fermer") } },
+        dismissButton = { TextButton(onClick = onFermer) { Text(tr(R.string.close)) } },
     )
 }

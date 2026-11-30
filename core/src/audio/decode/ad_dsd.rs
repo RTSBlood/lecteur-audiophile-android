@@ -39,14 +39,14 @@ pub struct DopDecoder {
 impl DopDecoder {
     pub fn new(_par: &CodecPar, info: &StreamInfo) -> Result<Self> {
         let Some(&(_, lsbf, planar)) = DSD_CODECS.iter().find(|(n, _, _)| *n == info.codec) else {
-            return Err(CoreError::Unsupported(format!("DoP impossible pour « {} »", info.codec)));
+            return Err(CoreError::Unsupported(crate::i18n::tf("dop_impossible", &[&info.codec])));
         };
         // FFmpeg expose le débit en octets DSD par seconde divisé par 8 côté
         // `sample_rate` décodé ; le débit d'octets brut vaut sample_rate×8/8.
         let byte_rate = info.dsd_byte_rate;
         let channels = info.channels.num();
         if byte_rate < 352_800 || byte_rate % 2 != 0 || channels == 0 || channels > MAX_CH {
-            return Err(CoreError::Unsupported("paramètres DSD incompatibles avec le DoP".into()));
+            return Err(CoreError::Unsupported(crate::i18n::t("dsd_params_incompatible").into()));
         }
         let rate = byte_rate / 2;
         let mut bits = [0u8; 256];
@@ -144,7 +144,7 @@ impl AudioDecoder for DopDecoder {
     }
 
     fn description(&self) -> String {
-        format!("DSD → DoP ({} Hz porteuse)", self.rate)
+        crate::i18n::tf("dop_description", &[&self.rate])
     }
 
     fn fixed_output(&self) -> Option<OutputConfig> {

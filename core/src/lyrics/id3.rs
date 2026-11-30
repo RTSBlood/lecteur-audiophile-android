@@ -214,7 +214,7 @@ pub fn read_sylt(path: &Path) -> Option<LyricsData> {
         synced: true,
         word_synced: word_mode,
         lines,
-        source: "Paroles intégrées (SYLT)".into(),
+        source: crate::i18n::t("lyrics_embedded_sylt").into(),
         title: None,
         artist: None,
     })

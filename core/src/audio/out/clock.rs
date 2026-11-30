@@ -72,9 +72,9 @@ impl ClockSource {
 
     pub fn label(self) -> &'static str {
         match self {
-            ClockSource::Aucune => "En attente du premier horodatage",
-            ClockSource::Horodatage => "Horodatage matériel du périphérique",
-            ClockSource::Estimation => "Estimation (horodatage indisponible)",
+            ClockSource::Aucune => crate::i18n::t("clock_waiting"),
+            ClockSource::Horodatage => crate::i18n::t("clock_hw_timestamp"),
+            ClockSource::Estimation => crate::i18n::t("clock_estimate"),
         }
     }
 }

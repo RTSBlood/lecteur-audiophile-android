@@ -1,47 +1,50 @@
-# Lecteur Audiophile — lecteur de musique Android en Rust
+# Lecteur Audiophile — an Android music player in Rust
 
-Lecteur de musique local pour Android, interface 100 % en français, dont toute
-la logique (décodage, traitement du signal, sortie audio, bibliothèque,
-paroles, pochettes) est écrite en **Rust**. La partie lecture est un
-**portage en Rust de la partie fonctionnelle de [mpv](https://github.com/mpv-player/mpv)**
-(sans son interface) ; Kotlin ne sert que de fine couche pour les API Android
-imposées (interface Compose, service de premier plan, MediaSession, permissions).
+**English** · [Français](docs/fr/README.md) · [Español](docs/es/README.md)
+
+Local music player for Android, with an interface in English, French and
+Spanish (following the system language), whose entire logic (decoding,
+signal processing, audio output, library, lyrics, artwork) is written in
+**Rust**. The playback part is a **Rust port of the functional part of
+[mpv](https://github.com/mpv-player/mpv)** (without its interface); Kotlin is
+only a thin layer for the mandatory Android APIs (Compose interface,
+foreground service, MediaSession, permissions).
 
 ## 1. Architecture
 
 ```
-┌──────────────────────────── Android (Kotlin, fine couche) ─────────────────────────────┐
-│ Jetpack Compose (écrans)   PlaybackService + MediaSession (Media3)   Capacités audio     │
-│        │  appels uniffi (JNA)          │ état / commandes             │ (MediaCodecList,  │
+┌──────────────────────────── Android (Kotlin, thin layer) ──────────────────────────────┐
+│ Jetpack Compose (screens)  PlaybackService + MediaSession (Media3)   Audio capabilities  │
+│        │  uniffi calls (JNA)           │ state / commands             │ (MediaCodecList,  │
 │        ▼                               ▼                              │  Spatializer,     │
 │ ┌──────────────────────────── MusicEngine (api.rs) ──────────────────────┐  USB, HDMI)    │
 └─┼──────────────────────────────────────────────────────────────────────────────────────┼─┘
-  │ Cœur Rust (liblecteur_core.so)                                                        │
+  │ Rust core (liblecteur_core.so)                                                        │
   │                                                                                        │
-  │  Bibliothèque          Lecteur (portage mpv)                           Paroles          │
+  │  Library               Player (mpv port)                               Lyrics           │
   │  ─────────────         ─────────────────────────────────────────────    ────────        │
-  │  scanner multi-thread  Thread « moteur » (player/playloop + audio.c)     .lrc / LRC     │
-  │  lofty + FFmpeg        File, aléatoire, répétition                       enrichi mot à  │
-  │  SQLite WAL + FTS5     ┌───────────── TrackPipeline ──────────────┐      mot, SYLT,     │
-  │  feuilles CUE          │ demux_lavf → décodeur → swresample →     │      USLT, ©lyr    │
-  │  playlists M3U/M3U8    │ binaural → ReplayGain                    │                   │
-  │  pochettes : LRU +     └──────────────────────────────────────────┘                   │
-  │  cache disque +        Fondu enchaîné → ordre des canaux → tampon SPSC (flottant)       │
-  │  palette (k-moyennes)  → rappel AAudio : ReplayGain, égaliseur, crossfeed, volume,      │
-  │                          limiteur, fondu de pause, conversion exacte → horloge          │
+  │  multi-threaded        "engine" thread (player/playloop + audio.c)       .lrc / word-   │
+  │  scanner               Queue, shuffle, repeat                            by-word        │
+  │  lofty + FFmpeg        ┌───────────── TrackPipeline ──────────────┐      enhanced LRC,  │
+  │  SQLite WAL + FTS5     │ demux_lavf → decoder → swresample →      │      SYLT, USLT,   │
+  │  CUE sheets            │ binaural → ReplayGain                    │      ©lyr         │
+  │  M3U/M3U8 playlists    └──────────────────────────────────────────┘                   │
+  │  artwork: LRU +        Crossfade → channel order → SPSC buffer (float)                  │
+  │  disk cache +          → AAudio callback: ReplayGain, equalizer, crossfeed, volume,     │
+  │  palette (k-means)       limiter, pause fade, exact conversion → clock                  │
   └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Correspondance avec mpv
+### Mapping to mpv
 
-| mpv (C) | Ce projet (Rust) |
+| mpv (C) | This project (Rust) |
 |---|---|
 | `demux/demux_lavf.c` | `core/src/demux/mod.rs` |
 | `demux/cue.c` | `core/src/demux/cue.rs` |
 | `audio/decode/ad_lavc.c` | `core/src/audio/decode/ad_lavc.rs` |
-| `audio/decode/ad_spdif.c` | `core/src/audio/decode/ad_spdif.rs` (passthrough AC-3/E-AC-3/DTS/DTS-HD/TrueHD) |
-| `audio/decode/ad_dsd.c` | `core/src/audio/decode/ad_dsd.rs` (DSD natif DoP) |
-| `filters/f_decoder_wrapper.c` | `core/src/audio/decode/mod.rs` (liste de décodeurs, repli) |
+| `audio/decode/ad_spdif.c` | `core/src/audio/decode/ad_spdif.rs` (AC-3/E-AC-3/DTS/DTS-HD/TrueHD passthrough) |
+| `audio/decode/ad_dsd.c` | `core/src/audio/decode/ad_dsd.rs` (native DSD, DoP) |
+| `filters/f_decoder_wrapper.c` | `core/src/audio/decode/mod.rs` (decoder list, fallback) |
 | `filters/f_swresample.c` | `core/src/audio/filter/resample.rs` |
 | `audio/chmap.c`, `chmap_sel.c` | `core/src/audio/chmap.rs`, `chmap_sel.rs` |
 | `audio/out/ao.c`, `buffer.c` | `core/src/audio/out/mod.rs` + `audio/ring.rs` (+ `out/clock.rs`, `out/render.rs`) |
@@ -51,123 +54,140 @@ imposées (interface Compose, service de premier plan, MediaSession, permissions
 | `player/playloop.c`, `loadfile.c` | `core/src/player/engine.rs`, `pipeline.rs` |
 | `common/playlist.c` | `core/src/player/queue.rs` |
 
-Ajouts absents de mpv : décodeur matériel **MediaCodec** (NDK) pour Dolby Atmos
-E-AC-3 JOC et AC-4, sortie **multicanal spatialisée** (Spatializer Android),
-virtualisation **binaurale** maison, égaliseur paramétrique, crossfeed,
-bibliothèque, paroles et pochettes.
+Additions not found in mpv: **MediaCodec** hardware decoder (NDK) for Dolby
+Atmos E-AC-3 JOC and AC-4, **spatialized multichannel** output (Android
+Spatializer), in-house **binaural** virtualization, parametric equalizer,
+crossfeed, library, lyrics and artwork.
 
-### Lecture Dolby / spatiale (Path A) et universelle (Path B)
+### Dolby / spatial playback (Path A) and universal playback (Path B)
 
-Le décodeur est choisi pour chaque morceau, dans cet ordre, avec repli
-automatique en cas d'échec (même en cours de lecture) :
+The decoder is chosen for each track, in this order, with automatic fallback
+on failure (even during playback):
 
-1. **Passthrough IEC 61937** (Android 14+, HDMI/USB) si activé et accepté par la
-   sortie : le flux Dolby/DTS est transmis tel quel à l'amplificateur.
-2. **DoP** pour le DSD si activé et qu'un DAC USB est branché.
-3. **MediaCodec matériel** pour E-AC-3 JOC (Atmos), AC-4, AC-3, E-AC-3,
-   TrueHD, DTS si le constructeur fournit le décodeur (détecté via
-   `MediaCodecList`). Les échantillons AC-4 issus du MP4 sont convertis en
-   trames de synchro comme le fait `MPEG4Extractor`.
-4. **FFmpeg** (libavcodec) pour tout le reste : FLAC jusqu'à 32 bits/384 kHz,
-   ALAC, WAV, AIFF, WavPack, APE, TTA, TAK, DSD (DSF/DFF, converti en PCM
-   352,8 kHz puis réduit si nécessaire), Opus, Vorbis, MP3, AAC/HE-AAC,
-   Musepack, WMA, et le cœur des flux Dolby/DTS.
+1. **IEC 61937 passthrough** (Android 14+, HDMI/USB) if enabled and accepted
+   by the output: the Dolby/DTS stream is sent as is to the amplifier.
+2. **DoP** for DSD if enabled and a USB DAC is connected.
+3. **Hardware MediaCodec** for E-AC-3 JOC (Atmos), AC-4, AC-3, E-AC-3,
+   TrueHD, DTS if the manufacturer provides the decoder (detected through
+   `MediaCodecList`). AC-4 samples from MP4 are converted into sync frames
+   the way `MPEG4Extractor` does.
+4. **FFmpeg** (libavcodec) for everything else: FLAC up to 32-bit/384 kHz,
+   ALAC, WAV, AIFF, WavPack, APE, TTA, TAK, DSD (DSF/DFF, converted to
+   352.8 kHz PCM then reduced if needed), Opus, Vorbis, MP3, AAC/HE-AAC,
+   Musepack, WMA, and the core of Dolby/DTS streams.
 
-La sortie multicanal est ouverte en **AAudio** avec le masque de canaux exact
-(jusqu'au 9.1.6) et la spatialisation Android autorisée ; sans Spatializer au
-casque, le multicanal est rendu en **binaural** (modèle de tête sphérique de
-Brown & Duda).
+Multichannel output is opened in **AAudio** with the exact channel mask (up
+to 9.1.6) and Android spatialization allowed; without a Spatializer on
+headphones, multichannel is rendered in **binaural** (Brown & Duda spherical
+head model).
 
-### Lecture native, sans rééchantillonnage
+### Native playback, without resampling
 
-Chaque morceau est envoyé à **sa fréquence et sa résolution d'origine** : la
-sortie AAudio est rouverte à la fréquence native (44,1, 96, 192 kHz…) et
-l'application ne rééchantillonne **que si le système refuse cette
-fréquence** (repli par divisions entières, puis 48 kHz). Les capacités
-annoncées par Android (souvent 48 kHz seulement sur le haut-parleur ou en
-Bluetooth) ne déclenchent plus de rééchantillonnage par l'application.
+Each track is sent at **its original sample rate and resolution**: the AAudio
+output is reopened at the native rate (44.1, 96, 192 kHz…) and the app only
+resamples **if the system refuses that rate** (fallback by integer
+divisions, then 48 kHz). The capabilities advertised by Android (often only
+48 kHz on the speaker or over Bluetooth) no longer trigger resampling by the
+app.
 
-Le mixeur partagé d'Android peut encore convertir le signal vers sa propre
-fréquence : l'inspecteur du trajet du signal l'indique honnêtement
-(« Rééchantillonnage par l'application », « Rééchantillonnage par le mixeur
-Android » ou « Aucun rééchantillonnage », avec la fréquence et le format du
-matériel lus via AAudio sur Android 14+). Les chemins directs sont utilisés
-dès qu'ils existent :
+Android's shared mixer may still convert the signal to its own rate: the
+signal path inspector says so honestly ("Resampling by the app",
+"Resampling by the Android mixer" or "No resampling", with the hardware rate
+and format read through AAudio on Android 14+). Direct paths are used as soon
+as they exist:
 
-- **mixeur USB bit-perfect** (Android 14+, `setPreferredMixerAttributes`) à la
-  fréquence exacte du morceau, avec un format entier qui transporte les
-  échantillons sans arrondi (16, 24 ou 32 bits ; flottant pour un décodage
-  avec perte) ;
-- **mode exclusif MMAP** (AAudio) lorsque le pilote le permet ;
-- **DSD natif (DoP)** uniquement vers le mixeur bit-perfect (sinon le DSD est
-  converti en PCM) ; pendant une sous-alimentation, le silence DoP garde le
-  DAC verrouillé en mode DSD.
+- **USB bit-perfect mixer** (Android 14+, `setPreferredMixerAttributes`) at
+  the exact rate of the track, with an integer format that carries the
+  samples without rounding (16, 24 or 32 bits; float for lossy decoding);
+- **MMAP exclusive mode** (AAudio) when the driver allows it;
+- **Native DSD (DoP)** only to the bit-perfect mixer (otherwise DSD is
+  converted to PCM); during an underrun, DoP silence keeps the DAC locked in
+  DSD mode.
 
-Le badge « Bit-perfect » n'est affiché que si la source est sans perte, que
-rien ne la modifie (ni gain, ni égaliseur, ni volume logiciel, ni
-rééchantillonnage, y compris par le mixeur, ni audio spatial, ni conversion
-DSD → PCM) et que la sortie est directe. Sinon : « Sans traitement »
-(l'application ne modifie rien, Android peut encore mixer) ou « Signal
-traité ».
+The "Bit-perfect" badge is only shown if the source is lossless, nothing
+modifies it (no gain, equalizer, software volume, resampling — including by
+the mixer —, spatial audio or DSD → PCM conversion) and the output is direct.
+Otherwise: "No processing" (the app changes nothing, Android may still mix)
+or "Processed signal".
 
-### Traitements en temps réel
+### Real-time processing
 
-Les traitements globaux (ReplayGain, égaliseur, crossfeed, volume,
-atténuation, minuterie, limiteur) sont appliqués **dans le rappel AAudio,
-après le tampon logiciel** de 1,5 s : un réglage est entendu après la seule
-latence du périphérique (environ 50 ms) au lieu de plusieurs secondes. Les
-paramètres sont transmis sans verrou bloquant ; un changement de filtre est
-fondu sur 20 ms (aucun clic). L'écran de l'égaliseur applique le réglage en
-direct pendant le glissement et ne l'enregistre qu'au relâchement.
+Global processing (ReplayGain, equalizer, crossfeed, volume, ducking, sleep
+timer, limiter) is applied **in the AAudio callback, after the 1.5 s software
+buffer**: a setting is heard after the device latency alone (about 50 ms)
+instead of several seconds. Parameters are passed without blocking locks; a
+filter change is faded over 20 ms (no clicks). The equalizer screen applies
+the setting live while dragging and only saves it on release.
 
-### Horloge de lecture
+### Playback clock
 
-La position (barre de progression, paroles, notification Media3) provient
-d'une seule horloge, calculée dans Rust à partir des horodatages du
-périphérique (`AAudioStream_getTimestamp`) : figée jusqu'au premier
-horodatage valide après un démarrage, une reprise ou une recherche (le son
-n'est pas encore audible), estimée à partir des trames lues si les
-horodatages restent indisponibles, puis lissée (jamais de retour en arrière,
-corrections progressives, sans dérive). Les silences insérés lors d'une
-sous-alimentation et les enchaînements sans blanc ou en fondu sont pris en
-compte.
+The position (progress bar, lyrics, Media3 notification) comes from a single
+clock, computed in Rust from the device timestamps
+(`AAudioStream_getTimestamp`): frozen until the first valid timestamp after a
+start, a resume or a seek (the sound is not audible yet), estimated from the
+frames read if timestamps remain unavailable, then smoothed (never going
+backwards, progressive corrections, no drift). Silences inserted during an
+underrun and gapless or crossfaded transitions are taken into account.
 
-Le flux AAudio n'est **jamais vidé** (`AAudioStream_requestFlush`) : sur le
-chemin AudioTrack d'Android (mode partagé), un vidage remet à zéro le
-compteur des horodatages sans le recaler sur les trames écrites, et toute la
-suite de la lecture retardait alors de la latence de sortie (paroles et barre
-décalées d'une valeur constante, cumulée à chaque recherche). Une recherche
-ou un changement de morceau applique un fondu de 12 ms puis met le flux en
-pause : la fin de son tampon, rejouée à la reprise, n'est que du silence, et
-l'horloge attend la première trame du nouveau contenu. Si la fin du tampon
-n'est pas silencieuse (pause sans fondu, passthrough, DoP), le flux est
-rouvert.
+The AAudio stream is **never flushed** (`AAudioStream_requestFlush`): on
+Android's AudioTrack path (shared mode), a flush resets the timestamp counter
+without re-aligning it with the written frames, and the rest of playback was
+then delayed by the output latency (lyrics and bar shifted by a constant
+amount, accumulated at each seek). A seek or a track change applies a 12 ms
+fade then pauses the stream: the end of its buffer, replayed on resume, is
+only silence, and the clock waits for the first frame of the new content. If
+the end of the buffer is not silent (pause without fade, passthrough, DoP),
+the stream is reopened.
 
-**Réglages › Lecture › Compensation de latence** (−200 à +500 ms, « Aucune »
-par défaut) décale la barre, les paroles et Media3 lorsque la sortie ajoute
-un retard que le système ne signale pas (certains casques Bluetooth, effets
-du constructeur). Les **mesures en direct** de l'inspecteur affichent la
-position affichée, la position mesurée au dernier horodatage (et l'écart
-entre les deux), la latence de sortie mesurée, la compensation et l'origine
-de l'horloge.
+**Settings › Playback › Latency compensation** (−200 to +500 ms, "None" by
+default) shifts the bar, the lyrics and Media3 when the output adds a delay
+the system doesn't report (some Bluetooth headphones, manufacturer effects).
+The inspector's **live measurements** show the displayed position, the
+position measured at the last timestamp (and the offset between the two),
+the measured output latency, the compensation and the clock source.
 
-**Limites techniques réelles** : aucune bibliothèque libre ne décode l'AC-4 ni
-les objets Atmos (JOC). Sans décodeur Dolby du constructeur, l'E-AC-3 Atmos est
-lu en logiciel sur son lit 5.1/7.1, et l'AC-4 n'est lisible qu'avec le décodeur
-matériel ou en passthrough. TrueHD et DTS-HD MA sont décodés sans perte par
-FFmpeg (le contenu objet Atmos / DTS:X n'est restitué que par un amplificateur
-en passthrough).
+**Real technical limits**: no free library decodes AC-4 or Atmos objects
+(JOC). Without the manufacturer's Dolby decoder, E-AC-3 Atmos is decoded in
+software on its 5.1/7.1 bed, and AC-4 can only be played with the hardware
+decoder or in passthrough. TrueHD and DTS-HD MA are decoded losslessly by
+FFmpeg (Atmos / DTS:X object content is only rendered by an amplifier in
+passthrough).
 
-## 2. Arborescence
+### Languages
+
+The interface is available in **English**, **French** and **Spanish**. The
+language follows the system (or the language chosen for the app in the
+settings of Android 13 and later); for any other language, the app is shown
+in **English**. Each language has its own folder:
+
+| Language | Android interface | Rust core texts | README |
+|---|---|---|---|
+| English (default) | `android/app/src/main/res/values/strings.xml` | `core/i18n/en/core.txt` | `README.md` |
+| French | `android/app/src/main/res/values-fr/strings.xml` | `core/i18n/fr/core.txt` | `docs/fr/README.md` |
+| Spanish | `android/app/src/main/res/values-es/strings.xml` | `core/i18n/es/core.txt` | `docs/es/README.md` |
+
+On the Kotlin side, `Langue` (`App.kt`) picks the language at startup and
+texts are read with `tr(R.string.…)` / `trn(R.plurals.…)`. The same language
+is passed to the core (`set_core_language`), which translates its messages
+(errors, signal path inspector, smart playlists, equalizer presets) with
+`crate::i18n::t` / `tf`; a missing key falls back to English. Decimal
+separators follow the language ("44.1 kHz" in English, "44,1 kHz" in French
+and Spanish). To add a language: copy `values/strings.xml` into
+`values-xx/` and `core/i18n/en/` into `core/i18n/xx/`, then add `xx` to
+`Langue.disponibles`, `resourceConfigurations` (Gradle),
+`locales_config.xml` and `crate::i18n`.
+
+## 2. Project layout
 
 ```
-Cargo.toml                      espace de travail
-ffsys/                          liaisons FFmpeg brutes (bindgen)
-core/                           cœur Rust (cdylib liblecteur_core.so)
-  uniffi.toml                   paquet Kotlin des liaisons
+Cargo.toml                      workspace
+ffsys/                          raw FFmpeg bindings (bindgen)
+core/                           Rust core (cdylib liblecteur_core.so)
+  uniffi.toml                   Kotlin package of the bindings
+  i18n/en/  i18n/fr/  i18n/es/  core texts per language (core.txt)
   src/
-    lib.rs  api.rs  error.rs  platform.rs  util.rs
-    ff/mod.rs                   enveloppes RAII FFmpeg
+    lib.rs  api.rs  error.rs  i18n.rs  platform.rs  util.rs
+    ff/mod.rs                   FFmpeg RAII wrappers
     demux/mod.rs  demux/cue.rs
     audio/chmap.rs  chmap_sel.rs  format.rs  quality.rs  ring.rs
     audio/decode/mod.rs  ad_lavc.rs  ad_spdif.rs  ad_dsd.rs  ad_mediacodec.rs
@@ -176,12 +196,12 @@ core/                           cœur Rust (cdylib liblecteur_core.so)
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  metadata.rs  artwork.rs
     lyrics/mod.rs  lrc.rs  id3.rs
-uniffi-bindgen/                 générateur des liaisons Kotlin (hôte)
-android/                        projet Gradle
+uniffi-bindgen/                 Kotlin bindings generator (host)
+android/                        Gradle project
   app/src/main/
     AndroidManifest.xml
     java/fr/audiophile/lecteur/
-      App.kt
+      App.kt                    application, language (Langue, tr, trn)
       engine/   Moteur.kt  CacheFile.kt  Capacites.kt  PontPlateforme.kt
       playback/ PlaybackService.kt  RustPlayer.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
@@ -190,306 +210,298 @@ android/                        projet Gradle
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
       ui/lecture/ MiniLecteur.kt  EcranLecture.kt  Paroles.kt  Feuilles.kt
-      core/     (généré par uniffi : lecteur_core.kt)
-    res/        chaînes, thème, icônes
+      core/     (generated by uniffi: lecteur_core.kt)
+    res/        theme, icons, languages:
+      values/strings.xml        English (default)
+      values-fr/strings.xml     French
+      values-es/strings.xml     Spanish
+docs/fr/README.md  docs/es/README.md   translated READMEs
 scripts/
-  build-ffmpeg-android.sh       FFmpeg LGPL pour arm64-v8a / armeabi-v7a
-  build-rust.ps1                cargo-ndk + liaisons Kotlin
-  build-apk.ps1                 APK installable
+  build-ffmpeg-android.sh       LGPL FFmpeg for arm64-v8a / armeabi-v7a
+  build-rust.ps1                cargo-ndk + Kotlin bindings
+  build-apk.ps1                 installable APK
 ```
 
-## 3. Fonctionnalités ajoutées
+## 3. Features
 
-- **Lecture sans blanc** (comme le « gapless » de mpv) et **fondu enchaîné**
-  à courbe de puissance constante, désactivé automatiquement entre pistes
-  consécutives d'un même album.
-- **ReplayGain** piste / album / automatique, préamplification, prévention de
-  l'écrêtage, gain par défaut, prise en charge du R128 d'Opus.
-- **Égaliseur paramétrique** 10 bandes en double précision, 13 préréglages,
-  courbe de réponse affichée en temps réel ; **limiteur** qui n'agit que si
-  le signal dépasse 0 dBFS.
-- **Crossfeed** (algorithme bs2b) et **virtualisation binaurale** du
-  multicanal au casque.
-- **Inspecteur du trajet du signal** : source → décodeur → traitements →
-  rééchantillonnage → sortie, lu de haut en bas, avec indicateur
-  *Bit-perfect / Sans traitement / Signal traité / Bitstream*, fréquence et
-  format du matériel, latence mesurée, origine de l'horloge et interruptions
-  du tampon. Chaque information n'apparaît qu'une fois : « Traitement » ne
-  liste que ce qui modifie les échantillons (ReplayGain, égaliseur, volume,
-  conversion DSD → PCM, audio spatial d'Android lorsque la sortie le
-  spatialise réellement…) ou affiche « Aucun traitement » ; le
-  rééchantillonnage, par l'application ou par le mixeur d'Android, n'est
-  décrit que dans son propre bloc ; le mixeur partagé figure dans le mode de
-  sortie.
+- **Gapless playback** (like mpv's gapless) and constant-power
+  **crossfade**, automatically disabled between consecutive tracks of the
+  same album.
+- **ReplayGain** track / album / automatic, preamp, clipping prevention,
+  default gain, support for Opus R128.
+- 10-band **parametric equalizer** in double precision, 13 presets, response
+  curve shown in real time; **limiter** that only acts if the signal exceeds
+  0 dBFS.
+- **Crossfeed** (bs2b algorithm) and **binaural virtualization** of
+  multichannel on headphones.
+- **Signal path inspector**: source → decoder → processing → resampling →
+  output, read top to bottom, with a *Bit-perfect / No processing / Processed
+  signal / Bitstream* indicator, hardware rate and format, measured latency,
+  clock source and buffer underruns. Each piece of information appears only
+  once: "Processing" only lists what modifies the samples (ReplayGain,
+  equalizer, volume, DSD → PCM conversion, Android spatial audio when the
+  output actually spatializes…) or shows "No processing"; resampling, by the
+  app or by the Android mixer, is only described in its own block; the shared
+  mixer appears in the output mode.
 - **Badges** Hi-Res Lossless, Lossless, Dolby Atmos, Dolby Audio, DTS, DTS:X,
-  DSD, Multicanal (voir « Badges de qualité » ci-dessous).
-- **En touchant un morceau** (Réglages › Lecture) : dans les titres, les
-  favoris, la recherche et l'accueil, « Lire uniquement ce morceau » (par
-  défaut) ou « Lire ce morceau puis la suite de la liste ». Dans un album, une
-  playlist, un dossier, un genre ou chez un artiste, la lecture se poursuit
-  avec la suite de la liste. Les boutons « Lecture » et « Aléatoire » lisent
-  toute la liste ; « Lire ensuite » et « Ajouter à la file d'attente » sont
-  inchangés.
-- **Files de lecture de grande taille** : la file n'est jamais copiée en
-  entier vers l'interface ; la feuille de la file, les pochettes du lecteur et
-  la file Media3 (notification, Bluetooth) n'en lisent que des tranches.
-- **Mode bit-perfect USB** (Android 14, `setPreferredMixerAttributes`) à la
-  fréquence exacte de chaque morceau, **DSD natif (DoP)**, **mode exclusif
-  MMAP**.
-- **Feuilles CUE** : chaque piste d'un album en un seul fichier apparaît
-  séparément (paroles décalées en conséquence).
-- **Playlists intelligentes** : les plus écoutés, ajouts récents, jamais
-  écoutés, haute résolution, son immersif, sans perte, à redécouvrir.
-- **Reprise rapide** : file, morceau, position, lecture aléatoire (avec
-  l'ordre d'origine) et répétition restaurés au lancement ; la position est
-  enregistrée régulièrement pendant la lecture.
-- **Lecture en arrière-plan** : HyperOS et d'autres surcouches arrêtent les
-  applications en arrière-plan. L'accueil et les réglages guident vers
-  l'exemption de l'optimisation de la batterie (et, sur Xiaomi, vers
-  « Économiseur de batterie : Aucune restriction » et le démarrage
-  automatique). La carte d'accueil disparaît dès que l'exemption est
-  accordée (l'état est relu plusieurs secondes après le retour des réglages,
-  HyperOS l'enregistrant avec un léger retard) et ne revient plus.
-- **Analyse rapide** : les étiquettes et les caractéristiques techniques des
-  formats courants sont lues par lofty ; FFmpeg n'est ouvert que pour les
-  autres (Dolby, DTS, DSD, Matroska…). Deux lectures parallèles seulement sur
-  carte SD.
-- **Minuterie de mise en veille** avec fondu de 20 s, ou arrêt en fin de
-  morceau.
-- **Ouvrir avec** : lecture directe d'un fichier audio depuis une autre
-  application.
-- Fondu anti-claquement à la pause, atténuation (ducking) lors d'une
-  notification, pause au débranchement du casque, reconnexion automatique de la
-  sortie (changement de casque, Bluetooth, DAC).
-- Arrière-plan dynamique de l'écran de lecture calculé à partir de la
-  pochette, barre alphabétique de défilement rapide.
-- **Paysage** : écran de lecture sur deux volets (pochette ou paroles à
-  gauche, titre, barre et commandes à droite) ; dans la bibliothèque, le
-  titre, les onglets et les actions tiennent sur une seule ligne, les barres
-  de titre et le mini-lecteur sont plus bas, les en-têtes d'album et
-  d'artiste passent à l'horizontale, et le contenu évite l'encoche de la
-  caméra. La feuille de la file d'attente s'adapte à la hauteur de l'écran.
-- **Plein écran** (Réglages › Affichage, désactivé par défaut) : barres
-  d'état et de navigation masquées dans toute l'application, feuilles du bas
-  comprises ; balayer depuis un bord les fait réapparaître un instant.
-- **Mode OLED** (bouton de l'écran de lecture, ou menu « ⋮ ») : écran noir
-  minimal avec le titre, l'artiste, la ligne de paroles en cours, une barre
-  fine, le temps écoulé et restant, l'heure et les commandes, en gris
-  atténués, au centre exact de l'écran (l'encoche de la caméra est compensée
-  des deux côtés, et la place des paroles est réservée pour que rien ne
-  saute d'un morceau à l'autre). L'écran reste allumé pendant la lecture (et
-  5 minutes après une pause, pour ne pas vider la batterie si la musique
-  s'arrête) et les barres système sont masquées. Réglages › Mode OLED :
-  - **Limiter la fréquence d'image** (activé par défaut) : de 1 à 60 images
-    par seconde (1 par défaut). L'interface ne se redessine qu'à ce rythme,
-    à chaque minute pour l'heure et au changement de ligne des paroles ; la
-    fenêtre demande le mode d'affichage le plus lent qui suffit (60 Hz au
-    lieu de 120 Hz sur la plupart des téléphones) et, sous Android 15, la
-    fréquence choisie, sans accélération au toucher. Ce ne sont que des
-    demandes : une dalle LTPO descend seule jusqu'à 1 Hz entre deux images,
-    et une surcouche comme HyperOS peut la relever brièvement (jusqu'à
-    120 Hz) à chaque nouvelle image ; les réglages affichent les fréquences
-    annoncées par l'écran. Désactivé, rien n'est imposé : le téléphone garde
-    sa fréquence par défaut et la barre défile de façon fluide, image par
-    image.
-  - **Se déplacer dans la barre de progression** (activé par défaut) :
-    toucher ou glisser le long de la barre ; un repère suit le doigt avec le
-    temps visé, et l'affichage suit le geste sans limite le temps du
-    glissement. TalkBack peut aussi régler la position.
-  - **Protection contre le marquage** (usure inégale des pixels qui
-    affichent la même chose pendant des heures) :
-    - *Désactivée* : contenu immobile ;
-    - *Légère* (par défaut) : décalage de 2 dp au plus, à chaque morceau et
-      toutes les deux minutes ; invisible, le contenu reste centré ;
-    - *Renforcée* : le contenu dérive lentement et sans cesse (courbe de
-      Lissajous de 16 dp au plus, parcourue en 7 et 11 minutes, moins d'un
-      pixel par seconde) en profitant des images déjà produites, donc sans
-      image supplémentaire ; les commandes disparaissent après 10 s sans
-      toucher et un toucher les rappelle sans rien déclencher (jamais avec
-      TalkBack) ; les gris sont environ 25 % plus sombres et la pochette plus
-      atténuée.
-  - Pochette (masquée par défaut : une image allume beaucoup de pixels et,
-    fixe pendant des heures, peut marquer l'écran), paroles, heure.
-- **Menus d'appui long** sur les morceaux (listes, accueil, recherche, file
-  d'attente), les albums, les artistes, les genres, les dossiers et les
-  playlists : lire, lecture aléatoire, lire ensuite, ajouter à la file
-  d'attente ou à une playlist, et selon le cas aller à l'album ou à
-  l'artiste, renommer, exporter ou supprimer une playlist. Les mêmes menus
-  s'ouvrent par « ⋮ » dans les écrans d'album, d'artiste, de genre, de
-  dossier et de playlist. Une collection est lue, ajoutée à la file ou à une
-  playlist en un seul appel au cœur (`TrackSet`), dans son ordre ; une
-  confirmation brève s'affiche.
-- **Glisser-déposer** dans la file d'attente et dans le mode « Réorganiser »
-  des playlists : chaque ligne a une poignée ; la liste défile d'elle-même
-  près des bords, et le déplacement n'est envoyé au cœur qu'au dépôt, en un
-  seul appel (aucun retour en arrière à l'écran, même dans une file de
-  milliers de morceaux lue par tranches). TalkBack propose « Monter » et
-  « Descendre » sur chaque ligne.
+  DSD, Multichannel (see "Quality badges" below).
+- **When tapping a track** (Settings › Playback): in tracks, favorites,
+  search and home, "Play only this track" (default) or "Play this track then
+  the rest of the list". In an album, a playlist, a folder, a genre or an
+  artist, playback continues with the rest of the list. The "Play" and
+  "Shuffle" buttons play the whole list; "Play next" and "Add to queue" are
+  unchanged.
+- **Large play queues**: the queue is never copied entirely to the
+  interface; the queue sheet, the player artwork and the Media3 queue
+  (notification, Bluetooth) only read slices of it.
+- **USB bit-perfect mode** (Android 14, `setPreferredMixerAttributes`) at the
+  exact rate of each track, **native DSD (DoP)**, **MMAP exclusive mode**.
+- **CUE sheets**: each track of an album stored as a single file appears
+  separately (lyrics shifted accordingly).
+- **Smart playlists**: most played, recently added, never played, high
+  resolution, immersive sound, lossless, rediscover.
+- **Quick resume**: queue, track, position, shuffle (with the original order)
+  and repeat restored at launch; the position is saved regularly during
+  playback.
+- **Background playback**: HyperOS and other skins kill apps in the
+  background. Home and settings guide the user to the battery optimization
+  exemption (and, on Xiaomi, to "Battery saver: No restrictions" and
+  autostart). The home card disappears as soon as the exemption is granted
+  (the state is read again several seconds after returning from the
+  settings, as HyperOS records it with a slight delay) and never comes back.
+- **Fast scanning**: tags and technical properties of common formats are
+  read by lofty; FFmpeg is only opened for the others (Dolby, DTS, DSD,
+  Matroska…). Only two parallel reads on an SD card.
+- **Sleep timer** with a 20 s fade, or stop at the end of the track.
+- **Open with**: play an audio file directly from another app.
+- Anti-click fade on pause, ducking during a notification, pause when
+  headphones are unplugged, automatic output reconnection (headphone change,
+  Bluetooth, DAC).
+- Dynamic background of the playback screen computed from the artwork,
+  alphabetical fast-scroll bar.
+- **Landscape**: two-pane playback screen (artwork or lyrics on the left,
+  title, bar and controls on the right); in the library, the title, tabs and
+  actions fit on a single line, title bars and the mini-player are lower,
+  album and artist headers become horizontal, and the content avoids the
+  camera cutout. The queue sheet adapts to the screen height.
+- **Full screen** (Settings › Display, off by default): status and navigation
+  bars hidden throughout the app, bottom sheets included; swiping from an
+  edge brings them back for a moment.
+- **OLED mode** (button on the playback screen, or "⋮" menu): minimal black
+  screen with the title, artist, current lyric line, a thin bar, elapsed and
+  remaining time, the clock and controls, in dimmed grays, at the exact
+  center of the screen (the camera cutout is compensated on both sides, and
+  the lyrics space is reserved so that nothing jumps from one track to the
+  next). The screen stays on during playback (and for 5 minutes after a
+  pause, so as not to drain the battery if the music stops) and the system
+  bars are hidden. Settings › OLED mode:
+  - **Limit the frame rate** (on by default): from 1 to 60 frames per second
+    (1 by default). The interface only redraws at that rate, every minute for
+    the clock and when the lyric line changes; the window requests the
+    slowest display mode that is enough (60 Hz instead of 120 Hz on most
+    phones) and, on Android 15, the chosen rate, without touch boost. These
+    are only requests: an LTPO panel drops on its own down to 1 Hz between
+    two frames, and a skin like HyperOS may raise it briefly (up to 120 Hz)
+    at each new frame; the settings show the rates advertised by the
+    display. When disabled, nothing is imposed: the phone keeps its default
+    rate and the bar scrolls smoothly, frame by frame.
+  - **Seek in the progress bar** (on by default): tap or drag along the bar;
+    a marker follows the finger with the target time, and the display
+    follows the gesture without limit for the duration of the drag. TalkBack
+    can also set the position.
+  - **Burn-in protection** (uneven wear of pixels that show the same thing
+    for hours):
+    - *Disabled*: content stays still;
+    - *Light* (default): shift of 2 dp at most, at each track and every two
+      minutes; invisible, the content stays centered;
+    - *Strong*: the content drifts slowly and constantly (Lissajous curve of
+      16 dp at most, traveled in 7 and 11 minutes, less than one pixel per
+      second) using frames already produced, so without extra frames; the
+      controls disappear after 10 s without touch and a tap brings them back
+      without triggering anything (never with TalkBack); grays are about 25 %
+      darker and the artwork more dimmed.
+  - Artwork (hidden by default: an image lights many pixels and, fixed for
+    hours, may mark the screen), lyrics, clock.
+- **Long-press menus** on tracks (lists, home, search, queue), albums,
+  artists, genres, folders and playlists: play, shuffle, play next, add to
+  the queue or to a playlist, and depending on the case go to the album or
+  the artist, rename, export or delete a playlist. The same menus open with
+  "⋮" in the album, artist, genre, folder and playlist screens. A collection
+  is played, queued or added to a playlist in a single call to the core
+  (`TrackSet`), in its order; a short confirmation is shown.
+- **Drag and drop** in the queue and in the playlists' "Reorder" mode: each
+  row has a handle; the list scrolls by itself near the edges, and the move
+  is only sent to the core on drop, in a single call (no jumping back on
+  screen, even in a queue of thousands of tracks read in slices). TalkBack
+  offers "Move up" and "Move down" on each row.
+- **Three languages**: English, French and Spanish, following the system
+  language (English otherwise).
 
-### Badges de qualité
+### Quality badges
 
-Règle unique (celle d'Apple Music), appliquée partout à partir d'une seule
-fonction Rust (`core/src/audio/quality.rs`) : badges des morceaux et des
-albums, playlist intelligente « Haute résolution », statistiques de la
-bibliothèque, résumé du format et inspecteur.
+A single rule (Apple Music's), applied everywhere from a single Rust function
+(`core/src/audio/quality.rs`): track and album badges, the "High resolution"
+smart playlist, library statistics, format summary and inspector.
 
-- **Hi-Res Lossless** : codec sans perte, **au moins 24 bits** (entiers 32 bits
-  et flottants 32/64 bits compris) **et au moins 88,2 kHz** (88,2, 96, 176,4,
-  192, 352,8, 384 kHz…). Le DSD (DSD64 et au-delà) est toujours Hi-Res.
-- **Lossless** : tout autre fichier sans perte (16 bits/44,1 kHz, 24 bits à
-  44,1 ou 48 kHz, 16 bits à 96 kHz…).
-- Rien pour les formats avec perte, quelle que soit leur fréquence.
+- **Hi-Res Lossless**: lossless codec, **at least 24 bits** (32-bit integers
+  and 32/64-bit floats included) **and at least 88.2 kHz** (88.2, 96, 176.4,
+  192, 352.8, 384 kHz…). DSD (DSD64 and above) is always Hi-Res.
+- **Lossless**: any other lossless file (16-bit/44.1 kHz, 24-bit at 44.1 or
+  48 kHz, 16-bit at 96 kHz…).
+- Nothing for lossy formats, whatever their sample rate.
 
-La résolution prise en compte est celle du fichier (en-tête FLAC, cookie
-ALAC, en-tête WAVE…), jamais le format de sortie du décodeur : un FLAC
-16 bits décodé en 32 bits reste un fichier 16 bits. Les bibliothèques déjà
-analysées sont corrigées au démarrage par une migration de la base, sans
-nouvelle analyse.
+The resolution taken into account is that of the file (FLAC header, ALAC
+cookie, WAVE header…), never the decoder output format: a 16-bit FLAC
+decoded as 32-bit remains a 16-bit file. Libraries already scanned are
+corrected at startup by a database migration, without a new scan.
 
 | Source | Badge |
 |---|---|
-| FLAC 24 bits / 48 kHz | Lossless |
-| ALAC 24 bits / 88,2 kHz | Hi-Res Lossless |
-| FLAC 24 bits / 96 kHz | Hi-Res Lossless |
-| WAV 16 bits / 96 kHz | Lossless |
-| FLAC 16 bits / 44,1 kHz | Lossless |
+| FLAC 24-bit / 48 kHz | Lossless |
+| ALAC 24-bit / 88.2 kHz | Hi-Res Lossless |
+| FLAC 24-bit / 96 kHz | Hi-Res Lossless |
+| WAV 16-bit / 96 kHz | Lossless |
+| FLAC 16-bit / 44.1 kHz | Lossless |
 | DSD64 | Hi-Res Lossless + DSD |
-| AAC 256 kb/s à 96 kHz | — |
+| AAC 256 kb/s at 96 kHz | — |
 
-## 4. Compilation
+## 4. Building
 
-Prérequis : Rust (stable récent), `cargo-ndk`, Android Studio avec le SDK 35 et
-le **NDK 27**, et un environnement Linux (WSL sous Windows) pour compiler
-FFmpeg une seule fois.
+Requirements: Rust (recent stable), `cargo-ndk`, Android Studio with SDK 35
+and **NDK 27**, and a Linux environment (WSL on Windows) to build FFmpeg
+once.
 
 ```bash
-# 1. FFmpeg pour Android (sous WSL / Linux / macOS, NDK Linux ou macOS)
+# 1. FFmpeg for Android (on WSL / Linux / macOS, Linux or macOS NDK)
 export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/27.2.12479018
 ./scripts/build-ffmpeg-android.sh
 ```
 
 ```powershell
-# 2. Cœur Rust + liaisons Kotlin (Windows, NDK Windows)
+# 2. Rust core + Kotlin bindings (Windows, Windows NDK)
 .\scripts\build-rust.ps1
 ```
 
 ```powershell
-# 3. APK installable
+# 3. Installable APK
 .\scripts\build-apk.ps1
 ```
 
 ```powershell
-# 4. Installation sur le téléphone
+# 4. Install on the phone
 adb install -r .\LecteurAudiophile.apk
 ```
 
-Le build Gradle doit utiliser un JDK 17 à 23 (`JAVA_HOME`, par exemple un
-JDK 21). Les bibliothèques natives embarquées dans l'APK sont réduites
-(`llvm-strip --strip-unneeded`) après la génération des liaisons, qui a
-besoin de la table des symboles.
+The Gradle build must use a JDK 17 to 23 (`JAVA_HOME`, for example a
+JDK 21). The native libraries embedded in the APK are stripped
+(`llvm-strip --strip-unneeded`) after the bindings are generated, which
+needs the symbol table.
 
 ```powershell
-# Commande complète (Rust pour les deux ABI + liaisons Kotlin + APK)
+# Full command (Rust for both ABIs + Kotlin bindings + APK)
 $env:LIBCLANG_PATH="D:\outils\llvm"; $env:JAVA_HOME="D:\outils\jdk21"; .\scripts\build-apk.ps1
 ```
 
-Les modules du cœur sans FFmpeg (horloge de lecture, rendu temps réel,
-tampon circulaire, filtres, file, paroles, CUE, règle Hi-Res, migration de la
-base, choix de la sortie, réglages) ont des tests unitaires ; le cœur étant
-lié à FFmpeg pour Android, ils s'exécutent sur l'hôte dans une petite crate
-jetable qui inclut ces modules par `#[path]` (en remplaçant `PcmBlock`,
-`StreamInfo` et l'extraction des paroles intégrées par des copies sans
-FFmpeg), avec `uniffi::setup_scaffolding!()` pour les types exportés.
-L'APK « release » est signé avec la clé de débogage pour pouvoir être
-installé directement ; utilisez votre propre clé pour une diffusion
-publique.
+The core modules without FFmpeg (playback clock, real-time rendering, ring
+buffer, filters, queue, lyrics, CUE, Hi-Res rule, database migration, output
+selection, settings) have unit tests; since the core is linked to FFmpeg for
+Android, they run on the host in a small throwaway crate that includes these
+modules through `#[path]` (replacing `PcmBlock`, `StreamInfo` and the
+extraction of embedded lyrics with FFmpeg-free copies), with
+`uniffi::setup_scaffolding!()` for the exported types. The "release" APK is
+signed with the debug key so that it can be installed directly; use your own
+key for public distribution.
 
-Le numéro de version figure dans `android/app/build.gradle.kts`
-(`versionCode`, `versionName`) et dans le `Cargo.toml` racine
-(`[workspace.package] version`) ; les deux restent identiques et la version
-est affichée dans Réglages › À propos.
+The version number is in `android/app/build.gradle.kts` (`versionCode`,
+`versionName`) and in the root `Cargo.toml` (`[workspace.package] version`);
+both stay identical and the version is shown in Settings › About.
 
-## 5. Historique des versions
+## 5. Version history
 
-### 3.2.0 (code de version 5) — protection renforcée du mode OLED
+### 3.3.0 (version code 6) — English, French, Spanish
 
-- Protection contre le marquage à trois niveaux : désactivée, légère (le
-  réglage de la 3.1.0, conservé tel quel) ou renforcée (dérive lente sans
-  image supplémentaire, commandes masquées au repos, gris plus sombres).
-- Fréquence d'image : les réglages ne promettent plus une fréquence d'écran
-  fixe ; ils disent ce que l'application demande, listent les fréquences
-  annoncées par l'écran et expliquent le va-et-vient d'une dalle LTPO sous
-  HyperOS (1 Hz au repos, montée brève à chaque nouvelle image).
+- Interface translated into English, French and Spanish; the language
+  follows the system (or the app language on Android 13+) and English is
+  used for any other language.
+- Texts organized by language: `res/values` (English), `res/values-fr`,
+  `res/values-es` for the interface, `core/i18n/<language>/core.txt` for the
+  Rust core messages (errors, signal inspector, smart playlists, equalizer
+  presets).
+- Numbers, sample rates and times in the format of the chosen language;
+  equalizer presets keep their identifier, so no setting is lost.
+- README in English, with its French and Spanish versions in `docs/`.
 
-### 3.1.0 (code de version 4) — réglages d'affichage
+### 3.2.0 (version code 5) — stronger OLED mode protection
 
-- Mode OLED de nouveau centré : le décalage anti-marquage pouvait atteindre
-  12 dp, l'encoche de la caméra n'était compensée que d'un côté, et la ligne
-  de paroles apparaissait ou disparaissait selon les morceaux. Décalage
-  ramené à 2 dp au plus (et désactivable), encoche compensée des deux côtés,
-  place des paroles réservée.
-- Mode OLED : fréquence d'image réglable de 1 à 60 images par seconde, ou
-  fréquence par défaut du téléphone ; déplacement dans la barre de
-  progression (désactivable).
-- Réglage « Plein écran » pour toute l'application.
-- Les réglages d'affichage (plein écran et mode OLED) forment un seul
-  ensemble dans le cœur (`DisplaySettings`) ; les choix de la 3.0.0 sont
-  conservés.
+- Three-level burn-in protection: disabled, light (the 3.1.0 setting, kept
+  as is) or strong (slow drift without extra frames, controls hidden when
+  idle, darker grays).
+- Frame rate: the settings no longer promise a fixed display rate; they say
+  what the app requests, list the rates advertised by the display and
+  explain the back-and-forth of an LTPO panel under HyperOS (1 Hz when idle,
+  brief rise at each new frame).
 
-### 3.0.0 (code de version 3) — paysage, mode OLED, glisser-déposer, menus
+### 3.1.0 (version code 4) — display settings
 
-- Bibliothèque et écrans de détail utilisables en paysage : en-tête sur une
-  seule ligne (titre, onglets, actions), barres de titre et mini-lecteur plus
-  bas, en-têtes d'album et d'artiste à l'horizontale, encoche de la caméra
-  évitée. La marge de la barre d'état n'est plus comptée deux fois au-dessus
-  des barres de titre (espace perdu aussi en portrait).
-- Mode OLED : écran noir minimal, maintenu allumé pendant la lecture,
-  barres système masquées, fréquence d'affichage minimale, une image par
-  seconde au plus, décalage anti-marquage ; options dans Réglages › Mode OLED
-  (pochette, paroles, heure).
-- Réorganisation par glisser-déposer (poignée) de la file d'attente et des
-  playlists, avec défilement automatique.
-- Menus d'appui long sur les morceaux, albums, artistes, genres, dossiers et
-  playlists (lire, aléatoire, lire ensuite, ajouter à la file ou à une
-  playlist…), aussi accessibles par « ⋮ » dans les écrans de détail.
+- OLED mode centered again: the anti-burn-in shift could reach 12 dp, the
+  camera cutout was only compensated on one side, and the lyric line
+  appeared or disappeared depending on the track. Shift reduced to 2 dp at
+  most (and can be disabled), cutout compensated on both sides, lyrics space
+  reserved.
+- OLED mode: frame rate adjustable from 1 to 60 frames per second, or the
+  phone's default rate; seeking in the progress bar (can be disabled).
+- "Full screen" setting for the whole app.
+- Display settings (full screen and OLED mode) form a single set in the core
+  (`DisplaySettings`); the 3.0.0 choices are kept.
 
-### 2.0.0 (code de version 2) — revue complète
+### 3.0.0 (version code 3) — landscape, OLED mode, drag and drop, menus
 
-- Toucher un morceau dans les titres, les favoris, la recherche ou l'accueil
-  ne met plus toute la bibliothèque dans la file (réglage « En touchant un
-  morceau ») ; les très grandes files restent fluides (tranches, fenêtre
-  Media3, pochettes à la demande, insertion et aléatoire sans coût
-  quadratique).
-- Horloge de lecture exacte et unique pour la barre, les paroles et Media3 ;
-  correction du décalage constant des paroles et de la barre après une
-  recherche ou un changement de morceau (le flux AAudio n'est plus vidé) ;
-  réglage « Compensation de latence » ; mesures en direct détaillées.
-- Lecture à la fréquence et à la résolution natives, sans rééchantillonnage
-  par l'application tant que la sortie accepte la fréquence ; mixeur USB
-  bit-perfect, mode exclusif, sortie en entiers exacts ; inspecteur honnête
-  (rééchantillonnage, audio spatial, DSD → PCM), sans doublons, flèches vers
-  le bas.
-- Égaliseur, crossfeed, volume, atténuation et ReplayGain appliqués en temps
-  réel dans le rappel audio (environ 50 ms au lieu de plusieurs secondes).
-- Règle Hi-Res d'Apple Music (24 bits et 88,2 kHz au moins) partout, avec
-  migration de la base sans nouvelle analyse.
-- Aléatoire restauré au lancement et visible des contrôleurs Bluetooth et de
-  l'écran de verrouillage ; session enregistrée moins souvent ; analyse plus
-  rapide (lofty d'abord, deux lectures parallèles sur carte SD) ; aide à
-  l'exemption de l'optimisation de la batterie sur HyperOS ; bibliothèques
-  natives réduites dans l'APK.
-- Pochette du mini-lecteur qui ne suivait pas le changement de morceau ;
-  carte « Éviter les coupures en arrière-plan » qui ne disparaissait pas
-  toujours après l'exemption ; écran de lecture en paysage ; version affichée
-  dans Réglages › À propos.
+- Library and detail screens usable in landscape: single-line header (title,
+  tabs, actions), lower title bars and mini-player, horizontal album and
+  artist headers, camera cutout avoided. The status bar margin is no longer
+  counted twice above title bars (space was also lost in portrait).
+- OLED mode: minimal black screen, kept on during playback, system bars
+  hidden, minimal display rate, one frame per second at most, anti-burn-in
+  shift; options in Settings › OLED mode (artwork, lyrics, clock).
+- Drag-and-drop reordering (handle) of the queue and playlists, with
+  automatic scrolling.
+- Long-press menus on tracks, albums, artists, genres, folders and playlists
+  (play, shuffle, play next, add to the queue or to a playlist…), also
+  available through "⋮" in the detail screens.
 
-### 1.0.0 (code de version 1)
+### 2.0.0 (version code 2) — complete review
 
-- Première version : moteur de lecture en Rust inspiré de mpv, FFmpeg et
-  MediaCodec, sortie AAudio, bibliothèque, paroles synchronisées, pochettes.
+- Tapping a track in tracks, favorites, search or home no longer puts the
+  whole library in the queue ("When tapping a track" setting); very large
+  queues stay smooth (slices, Media3 window, artwork on demand, insertion and
+  shuffle without quadratic cost).
+- Exact and single playback clock for the bar, lyrics and Media3; fix for the
+  constant offset of lyrics and bar after a seek or a track change (the
+  AAudio stream is no longer flushed); "Latency compensation" setting;
+  detailed live measurements.
+- Playback at the native rate and resolution, without resampling by the app
+  as long as the output accepts the rate; USB bit-perfect mixer, exclusive
+  mode, exact integer output; honest inspector (resampling, spatial audio,
+  DSD → PCM), without duplicates, downward arrows.
+- Equalizer, crossfeed, volume, ducking and ReplayGain applied in real time
+  in the audio callback (about 50 ms instead of several seconds).
+- Apple Music's Hi-Res rule (at least 24 bits and 88.2 kHz) everywhere, with
+  a database migration without a new scan.
+- Shuffle restored at launch and visible to Bluetooth controllers and the
+  lock screen; session saved less often; faster scanning (lofty first, two
+  parallel reads on an SD card); help with the battery optimization
+  exemption on HyperOS; native libraries stripped in the APK.
+- Mini-player artwork that didn't follow the track change; "Avoid background
+  interruptions" card that didn't always disappear after the exemption;
+  landscape playback screen; version shown in Settings › About.
 
-## 6. Licences
+### 1.0.0 (version code 1)
 
-Le moteur de lecture est un portage de fichiers de mpv sous **LGPL 2.1 ou
-ultérieure** ; FFmpeg est compilé en configuration LGPL et lié dynamiquement.
-Le projet est donc distribué sous **LGPL-2.1-or-later**.
+- First version: Rust playback engine inspired by mpv, FFmpeg and
+  MediaCodec, AAudio output, library, synced lyrics, artwork.
+
+## 6. Licenses
+
+The playback engine is a port of mpv files under **LGPL 2.1 or later**;
+FFmpeg is built in an LGPL configuration and linked dynamically. The project
+is therefore distributed under **LGPL-2.1-or-later**.

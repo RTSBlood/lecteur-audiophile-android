@@ -128,6 +128,25 @@ pub const PRESETS: &[Preset] = &[
     Preset { name: "Écoute nocturne", gains: [-3.0, -2.0, -1.0, 0.0, 1.0, 1.5, 1.0, 0.0, -1.5, -3.0] },
 ];
 
+/// Displayed name of a preset. Preset identifiers (`PRESETS[i].name`,
+/// « Personnalisé ») are stored in the settings and stay unchanged; only
+/// their label is translated.
+pub fn preset_label(name: &str) -> String {
+    let key = match name {
+        "Plat" => "eq_flat",
+        "Basses renforcées" => "eq_bass_boost",
+        "Aigus renforcés" => "eq_treble_boost",
+        "Voix" => "eq_vocal",
+        "Classique" => "eq_classical",
+        "Électro" => "eq_electro",
+        "Acoustique" => "eq_acoustic",
+        "Écoute nocturne" => "eq_night",
+        "Personnalisé" => "eq_custom",
+        other => return other.to_string(),
+    };
+    crate::i18n::t(key).to_string()
+}
+
 pub fn preset_bands(name: &str) -> Option<Vec<EqBand>> {
     let p = PRESETS.iter().find(|p| p.name == name)?;
     let mut bands = default_eq_bands();

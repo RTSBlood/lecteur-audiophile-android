@@ -51,7 +51,7 @@ impl QualityTier {
         match self {
             QualityTier::HiResLossless => "Hi-Res Lossless",
             QualityTier::Lossless => "Lossless",
-            QualityTier::Lossy => "Compression avec perte",
+            QualityTier::Lossy => crate::i18n::t("tier_lossy"),
         }
     }
 }

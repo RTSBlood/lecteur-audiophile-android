@@ -256,7 +256,7 @@ impl Library {
             let artist_count: i64 = r.get(15)?;
             let mut artist: String = r.get(2)?;
             if artist_count > 1 && title.is_empty() {
-                artist = "Artistes multiples".into();
+                artist = crate::i18n::t("various_artists").into();
             }
             let title = if title.is_empty() { folder_name(&folder) } else { title };
             let immersive: String = r.get(11)?;
@@ -337,7 +337,7 @@ impl Library {
             let name: String = r.get(0)?;
             Ok(ArtistInfo {
                 letter: index_letter(&name),
-                name: if name.is_empty() { "Artiste inconnu".into() } else { name },
+                name: if name.is_empty() { crate::i18n::t("unknown_artist").into() } else { name },
                 album_count: r.get::<_, i64>(1)? as u32,
                 track_count: r.get::<_, i64>(2)? as u32,
                 art_key: r.get(3)?,
@@ -349,7 +349,7 @@ impl Library {
     }
 
     pub fn artist_detail(&self, name: &str) -> Result<ArtistDetail> {
-        let n = if name == "Artiste inconnu" { "" } else { name };
+        let n = if crate::i18n::all("unknown_artist").any(|u| u == name) { "" } else { name };
         let mut albums: Vec<AlbumInfo> = self
             .albums_where(
                 "WHERE (CASE WHEN album_artist <> '' THEN album_artist ELSE artist END) = ?1",
@@ -381,7 +381,7 @@ impl Library {
         let rows = st.query_map([], |r| {
             let g: String = r.get(0)?;
             Ok(GenreInfo {
-                name: if g.is_empty() { "Sans genre".into() } else { g },
+                name: if g.is_empty() { crate::i18n::t("no_genre").into() } else { g },
                 track_count: r.get::<_, i64>(1)? as u32,
                 album_count: r.get::<_, i64>(2)? as u32,
                 art_key: r.get(3)?,
@@ -393,7 +393,7 @@ impl Library {
     }
 
     pub fn genre_tracks(&self, name: &str) -> Result<Vec<TrackInfo>> {
-        let g = if name == "Sans genre" { "" } else { name };
+        let g = if crate::i18n::all("no_genre").any(|u| u == name) { "" } else { name };
         self.tracks(
             "WHERE genre = ?1 ORDER BY sort_artist, sort_album, disc_no, track_no",
             &[&g],
@@ -755,7 +755,7 @@ impl Library {
     pub fn create_playlist(&self, name: &str) -> Result<i64> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(CoreError::Invalid("le nom de la liste est vide".into()));
+            return Err(CoreError::Invalid(crate::i18n::t("playlist_name_empty").into()));
         }
         let now = now_ms();
         let c = self.db.write.lock();
@@ -769,7 +769,7 @@ impl Library {
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(CoreError::Invalid("le nom de la liste est vide".into()));
+            return Err(CoreError::Invalid(crate::i18n::t("playlist_name_empty").into()));
         }
         self.db.write.lock().execute(
             "UPDATE playlists SET name = ?1, modified = ?2 WHERE id = ?3",
@@ -900,7 +900,7 @@ impl Library {
             Path::new(src)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Liste importée".into())
+                .unwrap_or_else(|| crate::i18n::t("imported_playlist").into())
         });
         let mut ids = Vec::new();
         for line in text.lines() {

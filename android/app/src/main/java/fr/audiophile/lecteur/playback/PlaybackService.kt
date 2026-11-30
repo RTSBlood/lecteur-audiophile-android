@@ -13,7 +13,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import fr.audiophile.lecteur.Francais
+import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.core.PlaybackStatus
 import fr.audiophile.lecteur.engine.Capacites
@@ -89,7 +89,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(Francais.wrap(base))
+        super.attachBaseContext(Langue.wrap(base))
     }
 
     override fun onCreate() {

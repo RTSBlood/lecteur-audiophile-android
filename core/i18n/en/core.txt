@@ -1,0 +1,132 @@
+# Texts produced by the Rust core — English (default language and fallback).
+# Format: key = value ; {0}, {1}… are replaced by the arguments.
+
+# Errors
+err_not_found = File not found: {0}
+err_unsupported = Unsupported audio format: {0}
+err_ffmpeg = FFmpeg error ({0}): {1}
+err_mediacodec = Hardware decoder error: {0}
+err_output = Audio output error: {0}
+err_database = Database error: {0}
+err_io = Input/output error: {0}
+err_metadata = Unreadable metadata: {0}
+err_image = Unreadable image: {0}
+err_invalid = Invalid parameter: {0}
+err_engine_stopped = The playback engine is stopped
+engine_internal_error = Internal playback engine error: playback has been stopped.
+scan_failed = Library scan failed: {0}
+no_track_to_play = no track to play
+no_track_in_selection = no track in this selection
+dop_impossible = DoP impossible for "{0}"
+dsd_params_incompatible = DSD parameters incompatible with DoP
+no_ffmpeg_decoder = no FFmpeg decoder for "{0}"
+out_of_memory = out of memory
+mc_no_decoder = no decoder for {0}
+mc_config_refused = configuration of {0} refused ({1})
+mc_start_failed = could not start {0}
+mc_no_input_buffer = input buffer unavailable
+mc_not_responding = {0} is not responding
+passthrough_impossible = passthrough impossible for "{0}"
+call_failed = {0} failed
+no_decoder_for = no decoder for "{0}"
+no_decoder_available = no decoder available for {0} ({1})
+resampler_not_configured = resampler not configured
+output_format_undefined = output format not defined
+aaudio_open_failed = opening AAudio ({0} Hz, {1}, {2}): {3}
+aaudio_start_failed = starting AAudio: {0}
+aaudio_pause_failed = pausing AAudio: {0}
+aaudio_pause_incomplete = AAudio pause incomplete (state {0})
+output_not_initialized = output not initialized
+no_audio_output = no audio output available
+no_output_open = no output open
+dop_requires_bitperfect = native DSD (DoP) requires a USB DAC in bit-perfect mode (Android 14 and later)
+opening = opening {0}
+no_audio_stream = no audio stream in {0}
+seeking_in_file = seeking in the file
+nul_in_string = string containing a null byte: {0}
+playlist_name_empty = the playlist name is empty
+
+# Library
+audio_file = Audio file
+unknown = unknown
+unknown_artist = Unknown artist
+various_artists = Various artists
+no_genre = No genre
+imported_playlist = Imported playlist
+smart_most_played = Most played
+smart_recently_added = Recently added
+smart_never_played = Never played
+smart_high_res = High resolution
+smart_immersive = Immersive sound
+smart_lossless = Lossless
+smart_rediscover = Rediscover
+
+# Lyrics
+lyrics_file = File {0}
+lyrics_embedded_synced = Embedded synced lyrics
+lyrics_embedded = Embedded lyrics
+lyrics_embedded_sylt = Embedded lyrics (SYLT)
+
+# Audio formats and channels
+ch_none = None
+ch_stereo = Stereo
+n_channels = {0} channels
+iec_channels = {0} IEC 61937 channels
+bits = {0}-bit
+badge_multichannel = Multichannel
+tier_lossy = Lossy compression
+fmt_pcm16 = 16-bit PCM
+fmt_pcm24 = 24-bit PCM
+fmt_pcm32 = 32-bit PCM
+fmt_float32 = 32-bit float PCM
+dec_software = Software decoding (FFmpeg)
+dec_hardware = Hardware decoding (MediaCodec)
+dec_dop = Native DSD (DoP)
+dop_description = DSD → DoP ({0} Hz carrier)
+out_speaker = Speaker
+out_wired = Wired headphones
+out_other = Audio output
+null_output = Null output
+output_closed = Output closed
+clock_waiting = Waiting for the first timestamp
+clock_hw_timestamp = Device hardware timestamp
+clock_estimate = Estimate (timestamp unavailable)
+
+# Signal path (inspector)
+sp_dsd_to_pcm = DSD → PCM conversion {0}
+sp_dsd_native_unavailable = native DSD unavailable: enable USB bit-perfect mode, Android 14+, with a compatible DAC
+sp_binaural = Binaural virtualization {0} → headphones
+sp_downmix = Downmix {0} → {1}
+sp_upmix = Channel mapping {0} → {1}
+sp_eq = Equalizer ({0})
+sp_crossfeed = Crossfeed {0}
+crossfeed_light = light
+crossfeed_medium = medium
+crossfeed_strong = strong
+sp_volume = Software volume {0} %
+sp_ducking = Ducking (notification playing)
+sp_limiter = Anti-clipping limiter
+sp_crossfade = {0} s crossfade between tracks
+sp_reduced_precision = Reduced precision: {0} bits → {1} bits ({2})
+sp_spatial = Android spatial audio ({0})
+rs_app_then_android = Resampling by the app: {0} → {1}, then by the Android mixer: {2} → {3}
+rs_app = Resampling by the app: {0} → {1}
+rs_android = Resampling by the Android mixer: {0} → {1}
+rs_passthrough = None (compressed stream passed through as is)
+rs_maybe_android = Possible in the Android mixer (hardware rate unknown before Android 14)
+rs_none = No resampling: {0} end to end
+om_bitstream = Direct bitstream (IEC 61937)
+om_usb_bitperfect = USB bit-perfect mixer (Android 14+)
+om_exclusive = Exclusive (MMAP), no mixer
+om_shared = Shared (Android mixer)
+
+# Equalizer presets
+eq_flat = Flat
+eq_bass_boost = Bass boost
+eq_treble_boost = Treble boost
+eq_vocal = Vocal
+eq_classical = Classical
+eq_electro = Electronic
+eq_acoustic = Acoustic
+eq_night = Night listening
+eq_custom = Custom

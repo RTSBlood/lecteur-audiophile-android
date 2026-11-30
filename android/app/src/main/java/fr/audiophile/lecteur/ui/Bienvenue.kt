@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -103,11 +105,10 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
         Spacer(Modifier.height(48.dp))
         Icon(Icons.Rounded.GraphicEq, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(16.dp))
-        Text("Bienvenue", style = MaterialTheme.typography.headlineLarge)
+        Text(tr(R.string.welcome), style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Un lecteur audiophile pour toute votre musique : FLAC, ALAC et DSD haute résolution, " +
-                "Dolby Atmos, DTS, paroles synchronisées et lecture sans blanc.",
+            tr(R.string.welcome_text),
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -115,18 +116,18 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {
-                Text("1. Accès à la musique", style = MaterialTheme.typography.titleMedium)
+                Text(tr(R.string.welcome_step1), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "L'application doit pouvoir lire vos fichiers audio et les pochettes de vos dossiers.",
+                    tr(R.string.welcome_step1_text),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
                 if (autorise) {
-                    Text("✓ Accès accordé", color = MaterialTheme.colorScheme.primary)
+                    Text(tr(R.string.access_granted), color = MaterialTheme.colorScheme.primary)
                 } else {
-                    Button(onClick = { demande.launch(permissionsAudio()) }) { Text("Autoriser l'accès") }
+                    Button(onClick = { demande.launch(permissionsAudio()) }) { Text(tr(R.string.allow_access)) }
                 }
             }
         }
@@ -134,10 +135,10 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {
-                Text("2. Dossiers de musique", style = MaterialTheme.typography.titleMedium)
+                Text(tr(R.string.welcome_step2), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Choisissez les dossiers à analyser. Vous pourrez les modifier dans les réglages.",
+                    tr(R.string.welcome_step2_text),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -147,13 +148,13 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
                         Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.secondary)
                         Spacer(Modifier.width(8.dp))
                         Text(d, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        IconButton(onClick = { dossiers.remove(d) }) { Icon(Icons.Rounded.Close, "Retirer") }
+                        IconButton(onClick = { dossiers.remove(d) }) { Icon(Icons.Rounded.Close, tr(R.string.remove)) }
                     }
                 }
                 OutlinedButton(onClick = { choixDossier.launch(null) }) {
                     Icon(Icons.Rounded.CreateNewFolder, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Ajouter un dossier…")
+                    Text(tr(R.string.add_folder_ellipsis))
                 }
             }
         }
@@ -162,16 +163,16 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
         if (!accesCompletAccorde()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp)) {
-                    Text("3. Paroles et feuilles CUE (facultatif)", style = MaterialTheme.typography.titleMedium)
+                    Text(tr(R.string.welcome_step3), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Depuis Android 11, les fichiers .lrc et .cue ne sont visibles qu'avec l'accès à tous les fichiers.",
+                        tr(R.string.welcome_step3_text),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { ctx.startActivity(intentionAccesComplet(ctx)) }) {
-                        Text("Autoriser l'accès à tous les fichiers")
+                        Text(tr(R.string.allow_all_files))
                     }
                 }
             }
@@ -194,7 +195,7 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
             ) {
                 Icon(Icons.Rounded.LibraryMusic, null)
                 Spacer(Modifier.width(8.dp))
-                Text("Analyser ma musique")
+                Text(tr(R.string.scan_my_music))
             }
         }
         Spacer(Modifier.height(48.dp))

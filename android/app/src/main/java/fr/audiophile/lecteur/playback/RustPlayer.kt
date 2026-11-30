@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.playback
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
@@ -146,7 +148,7 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
             val t = q.track
             val meta = MediaMetadata.Builder()
                 .setTitle(t.title)
-                .setArtist(t.artist.ifEmpty { "Artiste inconnu" })
+                .setArtist(t.artist.ifEmpty { tr(R.string.unknown_artist) })
                 .setAlbumTitle(t.album)
                 .setAlbumArtist(t.albumArtist)
                 .setGenre(t.genre)

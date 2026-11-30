@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui.lecture
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -240,7 +242,7 @@ fun EcranOled(onFermer: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onFermer, modifier = Modifier.alpha(if (commandesVisibles) 1f else 0f)) {
-                    Icon(Icons.Rounded.FullscreenExit, "Quitter le mode OLED", tint = teintes.doux)
+                    Icon(Icons.Rounded.FullscreenExit, tr(R.string.exit_oled), tint = teintes.doux)
                 }
                 Spacer(Modifier.weight(1f))
                 if (r.oledClock) {
@@ -324,7 +326,7 @@ private fun PochetteOled(t: TrackInfo, teintes: Teintes, modifier: Modifier) {
         modifier.alpha(teintes.pochette),
         taille = ArtSize.GRANDE,
         forme = RoundedCornerShape(12.dp),
-        description = "Pochette de « ${t.title} »",
+        description = tr(R.string.artwork_of, t.title),
     )
 }
 
@@ -356,7 +358,7 @@ private fun InfosOled(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            listOf(t.artist.ifEmpty { "Artiste inconnu" }, t.album).filter { it.isNotEmpty() }.joinToString(" — "),
+            listOf(t.artist.ifEmpty { tr(R.string.unknown_artist) }, t.album).filter { it.isNotEmpty() }.joinToString(" — "),
             style = MaterialTheme.typography.bodyLarge,
             color = teintes.doux,
             textAlign = TextAlign.Center,
@@ -390,7 +392,7 @@ private fun InfosOled(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { Moteur.lancer { previous() } }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Morceau précédent", Modifier.size(34.dp), tint = teintes.principal)
+                Icon(Icons.Rounded.SkipPrevious, tr(R.string.prev_track), Modifier.size(34.dp), tint = teintes.principal)
             }
             IconButton(
                 onClick = { Moteur.lancer { toggle() } },
@@ -400,13 +402,13 @@ private fun InfosOled(
             ) {
                 Icon(
                     if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    if (joue) "Pause" else "Lecture",
+                    if (joue) tr(R.string.pause) else tr(R.string.play),
                     Modifier.size(44.dp),
                     tint = teintes.principal,
                 )
             }
             IconButton(onClick = { Moteur.lancer { next() } }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipNext, "Morceau suivant", Modifier.size(34.dp), tint = teintes.principal)
+                Icon(Icons.Rounded.SkipNext, tr(R.string.next_track), Modifier.size(34.dp), tint = teintes.principal)
             }
         }
     }
@@ -474,11 +476,11 @@ private fun BarreOled(position: Long, duree: Long, recherche: Boolean, teintes: 
                 .height(if (recherche) 32.dp else 3.dp)
                 .then(geste)
                 .semantics {
-                    contentDescription = "Position dans le morceau"
-                    stateDescription = "${formatDuree(affiche)} sur ${formatDuree(duree)}"
+                    contentDescription = tr(R.string.position_in_track)
+                    stateDescription = tr(R.string.position_of, formatDuree(affiche), formatDuree(duree))
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                     if (recherche) {
-                        setProgress("Changer de position") { v ->
+                        setProgress(tr(R.string.change_position)) { v ->
                             aller(v)
                             true
                         }

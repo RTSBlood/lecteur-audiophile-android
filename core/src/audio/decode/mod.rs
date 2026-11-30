@@ -32,10 +32,10 @@ pub enum DecoderKind {
 impl DecoderKind {
     pub fn label(self) -> &'static str {
         match self {
-            DecoderKind::Logiciel => "Décodage logiciel (FFmpeg)",
-            DecoderKind::Materiel => "Décodage matériel (MediaCodec)",
+            DecoderKind::Logiciel => crate::i18n::t("dec_software"),
+            DecoderKind::Materiel => crate::i18n::t("dec_hardware"),
             DecoderKind::Passthrough => "Passthrough bitstream",
-            DecoderKind::Dop => "DSD natif (DoP)",
+            DecoderKind::Dop => crate::i18n::t("dec_dop"),
         }
     }
 }
@@ -177,6 +177,6 @@ pub fn open_first(
         }
     }
     Err(last_err.unwrap_or_else(|| {
-        CoreError::Unsupported(format!("aucun décodeur pour « {} »", info.codec))
+        CoreError::Unsupported(crate::i18n::tf("no_decoder_for", &[&info.codec]))
     }))
 }
