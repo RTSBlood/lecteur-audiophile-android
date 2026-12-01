@@ -63,10 +63,13 @@ pub fn select(src: &ChMap, allowed: &[ChMap]) -> Option<ChMap> {
         .min_by_key(|m| {
             let r = apply_replacements(src, m);
             // Les canaux LFE perdus comptent moins (ils sont repliés dans le
-            // grave des voies principales par le mélange descendant).
+            // grave des voies principales par le mélange descendant) ; à
+            // égalité, la carte qui garde le LFE l'emporte (7.1 → 5.1 et non
+            // 5.0 vers un amplificateur 5.1).
             let lost = r.0.iter().filter(|s| !m.contains(**s) && !s.is_lfe()).count();
+            let lost_lfe = r.0.iter().filter(|s| !m.contains(**s) && s.is_lfe()).count();
             let added = missing(m, &r);
-            (lost, added)
+            (lost, lost_lfe, added)
         })
         .cloned()
 }
@@ -93,5 +96,15 @@ mod tests {
         let allowed = vec![ChMap::mono(), ChMap::stereo()];
         let src = ChMap::from_channels(12);
         assert_eq!(select(&src, &allowed), Some(ChMap::stereo()));
+    }
+
+    #[test]
+    fn repli_garde_le_lfe() {
+        // 7.1 vers une sortie 5.1 : le 5.0 perd autant de voies principales,
+        // mais aussi le LFE.
+        let cinq_zero = ChMap::new(&[FL, FR, FC, BL, BR]);
+        let cinq_un = ChMap::new(&[FL, FR, FC, LFE, BL, BR]);
+        let allowed = vec![ChMap::stereo(), cinq_zero, cinq_un.clone()];
+        assert_eq!(select(&ChMap::from_channels(8), &allowed), Some(cinq_un));
     }
 }

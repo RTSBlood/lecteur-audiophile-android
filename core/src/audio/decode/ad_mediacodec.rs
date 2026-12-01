@@ -37,6 +37,13 @@ const ENCODING_PCM_FLOAT: i32 = 4;
 const ENCODING_PCM_24BIT_PACKED: i32 = 21;
 const ENCODING_PCM_32BIT: i32 = 22;
 
+/// Valeur de `MediaFormat.KEY_MAX_OUTPUT_CHANNEL_COUNT` (« max-output-channel-count »,
+/// Android 12L+) : aucune limite, comme ExoPlayer (Media3). Sans cette
+/// clé, le décodeur Dolby du téléphone mélange lui-même le
+/// Dolby Atmos en stéréo, et le spatialiseur d'Android ne reçoit plus que ces
+/// deux voies au lieu du 5.1 / 7.1.4 d'origine.
+const MAX_OUTPUT_CHANNELS_ALL: i32 = 99;
+
 #[link(name = "mediandk")]
 extern "C" {
     fn AMediaCodec_createCodecByName(name: *const c_char) -> *mut AMediaCodec;
@@ -150,7 +157,10 @@ impl MediaCodecDecoder {
                 return Err(CoreError::MediaCodec(crate::i18n::tf("mc_no_decoder", &[&mime])));
             }
 
-            let configure = |with_float: bool| -> i32 {
+            // Tous les canaux sont demandés : la disposition réellement produite
+            // (5.1, 7.1, 5.1.2, 7.1.4…) est lue dans le format de sortie et
+            // transmise telle quelle à Android, qui la spatialise ou la mélange.
+            let configure = |with_float: bool, all_channels: bool| -> i32 {
                 let fmt = AMediaFormat_new();
                 AMediaFormat_setString(fmt, c"mime".as_ptr(), cmime.as_ptr());
                 AMediaFormat_setInt32(fmt, c"sample-rate".as_ptr(), info.sample_rate.max(8000) as i32);
@@ -163,13 +173,21 @@ impl MediaCodecDecoder {
                 if with_float {
                     AMediaFormat_setInt32(fmt, c"pcm-encoding".as_ptr(), ENCODING_PCM_FLOAT);
                 }
+                if all_channels {
+                    AMediaFormat_setInt32(fmt, c"max-output-channel-count".as_ptr(), MAX_OUTPUT_CHANNELS_ALL);
+                }
                 let r = AMediaCodec_configure(codec, fmt, std::ptr::null_mut(), std::ptr::null_mut(), 0);
                 AMediaFormat_delete(fmt);
                 r
             };
-            let mut r = configure(true);
-            if r != AMEDIA_OK {
-                r = configure(false);
+            // Un décodeur qui refuserait une clé retombe sur la configuration
+            // la plus simple (celle des versions précédentes).
+            let mut r = configure(true, true);
+            for (with_float, all_channels) in [(false, true), (true, false), (false, false)] {
+                if r == AMEDIA_OK {
+                    break;
+                }
+                r = configure(with_float, all_channels);
             }
             if r != AMEDIA_OK {
                 AMediaCodec_delete(codec);

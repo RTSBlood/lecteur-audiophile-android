@@ -375,7 +375,12 @@ fun EcranReglages() {
                     c.headTracking -> tr(R.string.spatial_head_tracking)
                     else -> tr(R.string.active)
                 }
-                LigneInterrupteur(tr(R.string.spatial_audio), spatial, r.spatialAudio) { v -> maj { it.copy(spatialAudio = v) } }
+                // L'état d'Android, puis ce que l'application lui confie.
+                LigneInterrupteur(
+                    tr(R.string.spatial_audio),
+                    listOfNotNull(spatial, tr(R.string.spatial_audio_desc)).joinToString("\n"),
+                    r.spatialAudio,
+                ) { v -> maj { it.copy(spatialAudio = v) } }
                 val dolby = c?.hwDecoders?.map { it.mime.removePrefix("audio/").uppercase() }?.distinct()?.joinToString(", ")
                 LigneInterrupteur(
                     tr(R.string.hw_dolby),

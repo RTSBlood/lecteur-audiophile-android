@@ -37,7 +37,7 @@
     <string name="bg_ok">Battery optimization disabled for the app</string>
     <string name="bg_title">Avoid background interruptions</string>
     <string name="binaural">Binaural virtualization</string>
-    <string name="binaural_desc">Renders 5.1, 7.1 and Dolby Atmos on headphones when Android spatial audio is unavailable</string>
+    <string name="binaural_desc">Renders 5.1, 7.1 and Dolby Atmos on headphones only when Android cannot spatialize them (no spatial audio on the phone, or turned off). When off, they are mixed down to stereo</string>
     <string name="burn_in">Burn-in protection</string>
     <string name="burn_in_light">Light (2 dp at most, content centered)</string>
     <string name="burn_in_light_desc">The content shifts by 2 dp at most at each track and every 2 minutes: invisible, it stays centered, and the outlines don\'t always mark the same pixels.</string>
@@ -130,7 +130,9 @@
     <string name="go_to_album">Go to album</string>
     <string name="go_to_artist">Go to artist</string>
     <string name="go_to_passage">Go to this passage</string>
-    <string name="hardware_is">Hardware: %1$s · %2$s</string>
+    <string name="hardware_is">Hardware: %1$s</string>
+    <string name="hardware_bluetooth_is">Sent to Bluetooth: %1$s</string>
+    <string name="bluetooth_codec_note">The Bluetooth codec (LDAC, aptX, AAC…) then re-encodes this signal at its own rate (96 kHz with LDAC 96 kHz, for example); Android doesn\'t share it with apps.</string>
     <string name="hide_lyrics">Hide lyrics</string>
     <string name="hires_desc">Each track is sent at its original sample rate and resolution. The app only resamples if the output refuses that rate; the signal path inspector shows where any conversion happens.</string>
     <string name="hw_dolby">Hardware Dolby decoding</string>
@@ -319,6 +321,7 @@
     <string name="sort_title">Title</string>
     <string name="sort_year">Year</string>
     <string name="spatial_audio">Android spatial audio</string>
+    <string name="spatial_audio_desc">5.1, 7.1 and Dolby Atmos are handed to the phone with all their channels: Android spatializes them (with head tracking when available) or mixes them down itself.</string>
     <string name="spatial_disabled">Available, disabled in Android settings</string>
     <string name="spatial_head_tracking">Active, with head tracking</string>
     <string name="spatial_unsupported">Not supported by this device</string>

@@ -36,7 +36,7 @@
     <string name="bg_ok">Optimización de batería desactivada para la aplicación</string>
     <string name="bg_title">Evitar cortes en segundo plano</string>
     <string name="binaural">Virtualización binaural</string>
-    <string name="binaural_desc">Reproduce 5.1, 7.1 y Dolby Atmos en auriculares cuando el audio espacial de Android no está disponible</string>
+    <string name="binaural_desc">Reproduce 5.1, 7.1 y Dolby Atmos en auriculares solo si Android no puede espacializarlos (sin audio espacial en el teléfono, o desactivado). Desactivada, se mezclan en estéreo</string>
     <string name="burn_in">Protección contra el marcado</string>
     <string name="burn_in_light">Ligera (2 dp como máximo, contenido centrado)</string>
     <string name="burn_in_light_desc">El contenido se desplaza 2 dp como máximo en cada canción y cada 2 minutos: invisible, permanece centrado y los contornos no marcan siempre los mismos píxeles.</string>
@@ -129,7 +129,9 @@
     <string name="go_to_album">Ir al álbum</string>
     <string name="go_to_artist">Ir al artista</string>
     <string name="go_to_passage">Ir a este pasaje</string>
-    <string name="hardware_is">Hardware: %1$s · %2$s</string>
+    <string name="hardware_is">Hardware: %1$s</string>
+    <string name="hardware_bluetooth_is">Entregado al Bluetooth: %1$s</string>
+    <string name="bluetooth_codec_note">El códec Bluetooth (LDAC, aptX, AAC…) vuelve a codificar después esta señal a su propia frecuencia (96 kHz con LDAC 96 kHz, por ejemplo); Android no la comunica a las aplicaciones.</string>
     <string name="hide_lyrics">Ocultar la letra</string>
     <string name="hires_desc">Cada canción se envía a su frecuencia y resolución originales. La aplicación solo remuestrea si la salida rechaza esa frecuencia; el inspector de la ruta de la señal indica dónde se produce una posible conversión.</string>
     <string name="hw_dolby">Decodificación Dolby por hardware</string>
@@ -318,6 +320,7 @@
     <string name="sort_title">Título</string>
     <string name="sort_year">Año</string>
     <string name="spatial_audio">Audio espacial de Android</string>
+    <string name="spatial_audio_desc">El 5.1, el 7.1 y el Dolby Atmos se entregan al teléfono con todos sus canales: Android los espacializa (con seguimiento de la cabeza si está disponible) o los mezcla él mismo.</string>
     <string name="spatial_disabled">Disponible, desactivado en los ajustes de Android</string>
     <string name="spatial_head_tracking">Activo, con seguimiento de la cabeza</string>
     <string name="spatial_unsupported">No compatible con este dispositivo</string>

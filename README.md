@@ -76,10 +76,21 @@ on failure (even during playback):
    352.8 kHz PCM then reduced if needed), Opus, Vorbis, MP3, AAC/HE-AAC,
    Musepack, WMA, and the core of Dolby/DTS streams.
 
-Multichannel output is opened in **AAudio** with the exact channel mask (up
-to 9.1.6) and Android spatialization allowed; without a Spatializer on
-headphones, multichannel is rendered in **binaural** (Brown & Duda spherical
-head model).
+**Multichannel is handed to the phone with all its channels**, as ExoPlayer
+(Media3) does. The hardware Dolby decoder is asked for every channel it
+can render (`KEY_MAX_OUTPUT_CHANNEL_COUNT`, Android 12L+): without that key,
+it mixes Dolby Atmos down to stereo itself and Android's spatializer only
+gets those two channels. The **AAudio** output is then opened with Android's
+own channel mask (5.1, 7.1, 5.1.2, 5.1.4, 7.1.2, 7.1.4… up to 9.1.6; FFmpeg's
+"5.1(side)" becomes Android's 5.1 by a simple relabeling, without mixing) and
+spatialization allowed: the **Android Spatializer** renders it (with head
+tracking when available) or, when spatial audio is off or not supported on
+that output, the Android mixer mixes it down itself. The app only transforms
+multichannel in two cases: **binaural** virtualization (Brown & Duda
+spherical head model) on headphones when Android cannot spatialize the track
+and the setting is on, and on Android 12 and earlier (no channel masks in
+AAudio). An HDMI or USB multichannel output gets the closest layout it
+accepts.
 
 ### Native playback, without resampling
 
@@ -93,8 +104,13 @@ app.
 Android's shared mixer may still convert the signal to its own rate: the
 signal path inspector says so honestly ("Resampling by the app",
 "Resampling by the Android mixer" or "No resampling", with the hardware rate
-and format read through AAudio on Android 14+). Direct paths are used as soon
-as they exist:
+and format read through AAudio on Android 14+). Over **Bluetooth**, that
+hardware rate is the one of the stream Android hands to the Bluetooth stack
+(often 48 kHz, also with spatial audio); the codec (LDAC, aptX, AAC…) then
+re-encodes it at its own rate (96 kHz with LDAC 96 kHz, for example), which
+Android does not share with apps: the inspector shows "Sent to Bluetooth"
+with this note instead of presenting it as the rate of the headphones.
+Direct paths are used as soon as they exist:
 
 - **USB bit-perfect mixer** (Android 14+, `setPreferredMixerAttributes`) at
   the exact rate of the track, with an integer format that carries the
@@ -236,11 +252,12 @@ scripts/
   multichannel on headphones.
 - **Signal path inspector**: source → decoder → processing → resampling →
   output, read top to bottom, with a *Bit-perfect / No processing / Processed
-  signal / Bitstream* indicator, hardware rate and format, measured latency,
-  clock source and buffer underruns. Each piece of information appears only
-  once: "Processing" only lists what modifies the samples (ReplayGain,
-  equalizer, volume, DSD → PCM conversion, Android spatial audio when the
-  output actually spatializes…) or shows "No processing"; resampling, by the
+  signal / Bitstream* indicator, hardware rate, format and channels, measured
+  latency, clock source and buffer underruns. Each piece of information
+  appears only once: "Processing" only lists what modifies the samples
+  (ReplayGain, equalizer, volume, DSD → PCM conversion, Android spatial audio
+  when the output actually spatializes, downmix by the Android mixer…) or
+  shows "No processing"; resampling, by the
   app or by the Android mixer, is only described in its own block; the shared
   mixer appears in the output mode.
 - **Badges** Hi-Res Lossless, Lossless, Dolby Atmos, Dolby Audio, DTS, DTS:X,
@@ -417,6 +434,26 @@ The version number is in `android/app/build.gradle.kts` (`versionCode`,
 both stay identical and the version is shown in Settings › About.
 
 ## 5. Version history
+
+### 3.4.0 (version code 7) — multichannel handed to Android
+
+- Dolby Atmos (E-AC-3 JOC) and other multichannel tracks reach Android's
+  spatial audio with all their channels, head tracking included: the
+  hardware Dolby decoder is now asked for every channel, as ExoPlayer
+  (Media3) does. It used to mix Atmos down to stereo itself, so the
+  spatializer only received stereo and the rendering differed from other
+  players such as Apple Music.
+- Multichannel is no longer mixed down by the app on Android 12L and later:
+  the Android spatializer renders it or, without spatial audio, the Android
+  mixer mixes it down itself. The app's binaural virtualization is only used
+  on headphones when Android cannot spatialize the track.
+- Signal path inspector: hardware channels, "Downmix by the Android mixer"
+  when Android mixes multichannel down, and over Bluetooth "Sent to
+  Bluetooth" with a note: the codec (LDAC, aptX, AAC…) then re-encodes the
+  signal at its own rate, which Android does not share with apps (48 kHz
+  shown while LDAC runs at 96 kHz).
+- HDMI/USB multichannel output: 7.1 to a 5.1 amplifier keeps the LFE channel
+  (5.1 instead of 5.0).
 
 ### 3.3.0 (version code 6) — English, French, Spanish
 

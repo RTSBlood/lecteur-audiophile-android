@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import fr.audiophile.lecteur.core.OutputDiagnostics
+import fr.audiophile.lecteur.core.OutputKind
 import fr.audiophile.lecteur.core.QueueItem
 import fr.audiophile.lecteur.core.SignalPath
 import fr.audiophile.lecteur.core.SignalQuality
@@ -430,13 +431,24 @@ fun FeuilleSignal(onFermer: () -> Unit) {
             Fleche()
             Etape(tr(R.string.step_resampling), listOf(p.resampling))
             Fleche()
+            // En Bluetooth, le « matériel » vu par Android est le flux remis au
+            // codec (LDAC, aptX…), qui le convertit encore à sa propre
+            // fréquence : l'inspecteur le dit au lieu de laisser croire que
+            // c'est la fréquence des écouteurs.
+            val bluetooth = p.outputKind == OutputKind.BLUETOOTH
             Etape(
                 tr(R.string.step_output),
                 buildList {
                     add("${p.outputApi} · ${p.outputMode}")
                     add("${p.outputFormat} · ${khz(p.outputRate)} · ${p.outputChannels}")
-                    if (p.hardwareRate > 0u) add(tr(R.string.hardware_is, khz(p.hardwareRate), p.hardwareFormat))
+                    if (p.hardwareRate > 0u) {
+                        val materiel = listOf(khz(p.hardwareRate), p.hardwareFormat, p.hardwareChannels)
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+                        add(tr(if (bluetooth) R.string.hardware_bluetooth_is else R.string.hardware_is, materiel))
+                    }
                     add(p.outputDevice)
+                    if (bluetooth) add(tr(R.string.bluetooth_codec_note))
                 },
             )
             MesuresDirect()

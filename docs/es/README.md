@@ -77,10 +77,22 @@ automática en caso de fallo (incluso durante la reproducción):
    352,8 kHz y luego reducido si es necesario), Opus, Vorbis, MP3,
    AAC/HE-AAC, Musepack, WMA, y el núcleo de los flujos Dolby/DTS.
 
-La salida multicanal se abre en **AAudio** con la máscara de canales exacta
-(hasta 9.1.6) y la espacialización de Android permitida; sin Spatializer en
-auriculares, el multicanal se reproduce en **binaural** (modelo de cabeza
-esférica de Brown & Duda).
+**El multicanal se entrega al teléfono con todos sus canales**, como hace
+ExoPlayer (Media3). Al decodificador Dolby por hardware se le piden
+todos los canales que sabe reproducir (`KEY_MAX_OUTPUT_CHANNEL_COUNT`,
+Android 12L+): sin esa clave, él mismo mezcla el Dolby Atmos en estéreo y el
+espacializador de Android solo recibe esas dos vías. La salida **AAudio** se
+abre luego con la máscara de canales de Android (5.1, 7.1, 5.1.2, 5.1.4,
+7.1.2, 7.1.4… hasta 9.1.6; el «5.1(side)» de FFmpeg se convierte en el 5.1 de
+Android con un simple cambio de nombre, sin mezcla) y la espacialización
+permitida: el **Spatializer de Android** lo reproduce (con seguimiento de la
+cabeza si está disponible) o, si el audio espacial está desactivado o no es
+compatible con esa salida, el mezclador de Android lo mezcla él mismo. La
+aplicación solo transforma el multicanal en dos casos: la virtualización
+**binaural** (modelo de cabeza esférica de Brown & Duda) en auriculares
+cuando Android no puede espacializar la canción y el ajuste está activado, y
+en Android 12 y anteriores (sin máscaras de canales en AAudio). Una salida
+HDMI o USB multicanal recibe la disposición más cercana que acepta.
 
 ### Reproducción nativa, sin remuestreo
 
@@ -95,7 +107,13 @@ El mezclador compartido de Android aún puede convertir la señal a su propia
 frecuencia: el inspector de la ruta de la señal lo indica con honestidad
 («Remuestreo por la aplicación», «Remuestreo por el mezclador de Android» o
 «Sin remuestreo», con la frecuencia y el formato del hardware leídos con
-AAudio en Android 14+). Las rutas directas se usan en cuanto existen:
+AAudio en Android 14+). Por **Bluetooth**, esa frecuencia del hardware es la
+del flujo que Android entrega a la pila Bluetooth (a menudo 48 kHz, también
+con audio espacial); el códec (LDAC, aptX, AAC…) lo vuelve a codificar
+después a su propia frecuencia (96 kHz con LDAC 96 kHz, por ejemplo), que
+Android no comunica a las aplicaciones: el inspector muestra «Entregado al
+Bluetooth» con esta aclaración en lugar de presentarla como la frecuencia de
+los auriculares. Las rutas directas se usan en cuanto existen:
 
 - **mezclador USB bit-perfect** (Android 14+, `setPreferredMixerAttributes`)
   a la frecuencia exacta de la canción, con un formato entero que transporta
@@ -243,12 +261,13 @@ scripts/
   multicanal en auriculares.
 - **Inspector de la ruta de la señal**: fuente → decodificador →
   procesamiento → remuestreo → salida, leído de arriba abajo, con indicador
-  *Bit-perfect / Sin procesamiento / Señal procesada / Bitstream*, frecuencia
-  y formato del hardware, latencia medida, origen del reloj e interrupciones
-  del búfer. Cada dato aparece una sola vez: «Procesamiento» solo enumera lo
-  que modifica las muestras (ReplayGain, ecualizador, volumen, conversión
-  DSD → PCM, audio espacial de Android cuando la salida realmente lo
-  espacializa…) o muestra «Sin procesamiento»; el remuestreo, por la
+  *Bit-perfect / Sin procesamiento / Señal procesada / Bitstream*,
+  frecuencia, formato y vías del hardware, latencia medida, origen del reloj
+  e interrupciones del búfer. Cada dato aparece una sola vez:
+  «Procesamiento» solo enumera lo que modifica las muestras (ReplayGain,
+  ecualizador, volumen, conversión DSD → PCM, audio espacial de Android
+  cuando la salida realmente lo espacializa, mezcla descendente por el
+  mezclador de Android…) o muestra «Sin procesamiento»; el remuestreo, por la
   aplicación o por el mezclador de Android, solo se describe en su propio
   bloque; el mezclador compartido figura en el modo de salida.
 - **Insignias** Hi-Res Lossless, Lossless, Dolby Atmos, Dolby Audio, DTS,
@@ -442,6 +461,28 @@ El número de versión figura en `android/app/build.gradle.kts`
 en Ajustes › Acerca de.
 
 ## 5. Historial de versiones
+
+### 3.4.0 (código de versión 7) — multicanal entregado a Android
+
+- El Dolby Atmos (E-AC-3 JOC) y las demás canciones multicanal llegan al
+  audio espacial de Android con todos sus canales, seguimiento de la cabeza
+  incluido: ahora se piden todos los canales al decodificador Dolby por
+  hardware, como hace ExoPlayer (Media3). Antes mezclaba él mismo el Atmos
+  en estéreo, de modo que el espacializador solo recibía estéreo y el
+  resultado difería de otros reproductores como Apple Music.
+- La aplicación ya no mezcla el multicanal a partir de Android 12L: el
+  espacializador de Android lo reproduce o, sin audio espacial, el mezclador
+  de Android lo mezcla él mismo. La virtualización binaural de la aplicación
+  solo se usa en auriculares cuando Android no puede espacializar la
+  canción.
+- Inspector de la ruta de la señal: vías del hardware, «Mezcla descendente
+  por el mezclador de Android» cuando Android mezcla el multicanal y, por
+  Bluetooth, «Entregado al Bluetooth» con una aclaración: el códec (LDAC,
+  aptX, AAC…) vuelve a codificar después la señal a su propia frecuencia,
+  que Android no comunica a las aplicaciones (se muestran 48 kHz mientras el
+  LDAC funciona a 96 kHz).
+- Salida HDMI/USB multicanal: un 7.1 hacia un amplificador 5.1 conserva el
+  canal LFE (5.1 en lugar de 5.0).
 
 ### 3.3.0 (código de versión 6) — inglés, francés, español
 

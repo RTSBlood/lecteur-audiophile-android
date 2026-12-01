@@ -65,11 +65,17 @@ pub struct SignalPath {
     pub output_mode: String,
     pub output_format: String,
     pub output_rate: u32,
-    /// Fréquence du matériel (0 si inconnue, Android < 14).
+    /// Fréquence du matériel (0 si inconnue, Android < 14) : celle du flux
+    /// qu'Android remet au matériel (en Bluetooth, au codec, qui peut encore
+    /// la convertir).
     pub hardware_rate: u32,
     pub hardware_format: String,
+    /// Voies du flux matériel (« Stéréo »… ; vide si inconnu, Android < 14).
+    pub hardware_channels: String,
     pub output_channels: String,
     pub output_device: String,
+    /// Type de sortie (Bluetooth : le codec convertit encore après Android).
+    pub output_kind: crate::platform::OutputKind,
     pub spatialized: bool,
     pub quality: SignalQuality,
     pub underruns: u64,

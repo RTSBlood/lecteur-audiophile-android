@@ -25,8 +25,8 @@ use crate::audio::out::{create_driver, AoDriver, AoShared, OutputInfo};
 use crate::audio::quality;
 use crate::error::{CoreError, Result};
 use crate::platform::{
-    AudioSettings, CrossfeedLevel, DeviceCaps, DsdMode, OutputContent, OutputRequest, PlatformBridge,
-    PreferredFormat, PreparedOutput, ReplayGainMode,
+    AudioSettings, CrossfeedLevel, DeviceCaps, DsdMode, OutputContent, OutputKind, OutputRequest,
+    PlatformBridge, PreferredFormat, PreparedOutput, ReplayGainMode,
 };
 use crate::util::{gain_to_db, monotonic_ns, now_ms};
 
@@ -912,7 +912,8 @@ impl Engine {
 
     /// Détermine la sortie voulue pour un pipeline. Pour un décodeur matériel,
     /// décode une trame d'essai afin de connaître la disposition réellement
-    /// produite (un décodeur Dolby peut sortir du stéréo virtualisé).
+    /// produite : tous les canaux sont demandés au décodeur Dolby, mais
+    /// c'est lui qui choisit (5.1, 7.1.4… ou stéréo s'il ignore la demande).
     fn decide_for(&self, p: &mut TrackPipeline, position: f64) -> Result<(OutputConfig, PcmTarget)> {
         if let Some(fixed) = p.fixed_output() {
             let target = PcmTarget {
@@ -1909,7 +1910,26 @@ impl Engine {
             processing.push(crate::i18n::tf("sp_spatial", &[&cfg.chmap.describe()]));
             altering = true;
         }
+        // Multicanal confié à Android sans spatialisation : son mixeur le
+        // mélange au nombre de voies du périphérique (lu sur le flux à partir
+        // d'Android 14, sinon déduit de la sortie).
+        let device_channels = if info_out.hw_channels > 0 {
+            info_out.hw_channels as usize
+        } else {
+            self.caps.max_channels.max(2) as usize
+        };
+        if pcm && !spatialized && cfg.channels() > device_channels {
+            processing.push(crate::i18n::tf(
+                "sp_android_downmix",
+                &[&cfg.chmap.describe(), &ChMap::from_channels(device_channels).describe()],
+            ));
+            altering = true;
+        }
 
+        // En Bluetooth, le codec (LDAC, aptX, AAC…) convertit encore le
+        // signal après Android, à une fréquence qu'Android ne communique pas
+        // aux applications : « de bout en bout » serait inexact.
+        let bluetooth = self.caps.output_kind == OutputKind::Bluetooth;
         let resampling = if app_resampled && android_resamples {
             crate::i18n::tf(
                 "rs_app_then_android",
@@ -1923,6 +1943,8 @@ impl Engine {
             crate::i18n::t("rs_passthrough").into()
         } else if hw_rate == 0 && !direct {
             crate::i18n::t("rs_maybe_android").into()
+        } else if bluetooth {
+            crate::i18n::tf("rs_none_bluetooth", &[&khz(cfg.rate)])
         } else {
             crate::i18n::tf("rs_none", &[&khz(cfg.rate)])
         };
@@ -1973,12 +1995,18 @@ impl Engine {
                 .hw_format
                 .map(|f| f.label().to_string())
                 .unwrap_or_else(|| crate::i18n::t("unknown").into()),
+            hardware_channels: if info_out.hw_channels > 0 {
+                ChMap::from_channels(info_out.hw_channels as usize).describe()
+            } else {
+                String::new()
+            },
             output_channels: if cfg.content == ContentKind::Passthrough {
                 crate::i18n::tf("iec_channels", &[&cfg.channels()])
             } else {
                 cfg.chmap.describe()
             },
             output_device: self.caps.output_name.clone(),
+            output_kind: self.caps.output_kind,
             spatialized,
             quality,
             underruns: self.ao.as_ref().map(|a| a.underruns.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0),
