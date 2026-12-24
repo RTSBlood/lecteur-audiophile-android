@@ -47,6 +47,11 @@ const SLEEP_FADE_SECONDS: f64 = 20.0;
 const DUCK_GAIN: f32 = 0.25;
 /// Échecs d'ouverture de la sortie d'affilée avant d'arrêter la lecture.
 const MAX_OUTPUT_FAILURES: u32 = 3;
+/// Morceaux illisibles d'affilée avant d'arrêter la lecture : au-delà, c'est
+/// le support qui manque (carte SD retirée), pas quelques fichiers.
+const MAX_UNREADABLE: usize = 20;
+/// Bits significatifs que transporte la chaîne de lecture (flottant 32 bits).
+const CHAIN_BITS: u32 = 24;
 
 struct Crossfade {
     incoming: TrackPipeline,
@@ -154,6 +159,36 @@ pub struct Engine {
     last_signal: Option<SignalPath>,
     last_underruns: u64,
     queue_version: u64,
+}
+
+/// Morceaux illisibles rencontrés à la recherche du prochain morceau lisible :
+/// un seul message pour tous.
+#[derive(Default)]
+struct Unreadable {
+    count: usize,
+    first: String,
+}
+
+impl Unreadable {
+    fn add(&mut self, e: &CoreError) {
+        log::error!("{e}");
+        if self.count == 0 {
+            self.first = e.to_string();
+        }
+        self.count += 1;
+    }
+
+    /// `stopped` : la lecture s'arrête faute de morceau lisible.
+    fn message(self, stopped: bool) -> Option<String> {
+        match self.count {
+            0 => None,
+            1 => Some(self.first),
+            n => {
+                let key = if stopped { "tracks_unreadable_stopped" } else { "tracks_unreadable_skipped" };
+                Some(crate::i18n::tf(key, &[&n, &self.first]))
+            }
+        }
+    }
 }
 
 fn rg_db(gain: f32) -> String {
@@ -289,6 +324,12 @@ impl Engine {
         (self.emit)(PlayerEvent::Error(e.to_string()));
     }
 
+    fn report_unreadable(&self, u: Unreadable, stopped: bool) {
+        if let Some(m) = u.message(stopped) {
+            (self.emit)(PlayerEvent::Error(m));
+        }
+    }
+
     fn handle_inner(&mut self, cmd: Command) -> Result<()> {
         // Les commandes de file partent du morceau réellement audible.
         self.update_audible();
@@ -367,14 +408,15 @@ impl Engine {
                 }
             }
             Command::Seek(t) => self.seek(t)?,
-            Command::JumpTo(i) => {
-                if let Some(e) = self.queue.at(i).cloned() {
-                    self.load_entry(e, 0.0, true)?;
+            Command::JumpTo { uid, keep_paused } => {
+                if let Some(e) = self.queue.get(uid).cloned() {
+                    let play = !(keep_paused && self.status == PlaybackStatus::Pause);
+                    self.load_entry(e, 0.0, play)?;
                 }
             }
-            Command::Remove(i) => {
+            Command::Remove(uid) => {
                 let cur = self.current_uid();
-                if let Some(removed) = self.queue.remove(i) {
+                if let Some(removed) = self.queue.index_of(uid).and_then(|i| self.queue.remove(i)) {
                     self.publish_queue();
                     if Some(removed.uid) == cur {
                         match self.queue.current().cloned() {
@@ -389,10 +431,12 @@ impl Engine {
                     }
                 }
             }
-            Command::Move(from, to) => {
-                self.queue.move_item(from, to);
-                self.publish_queue();
-                self.recheck_engaged()?;
+            Command::Move { uid, to } => {
+                if let Some(from) = self.queue.index_of(uid) {
+                    self.queue.move_item(from, to);
+                    self.publish_queue();
+                    self.recheck_engaged()?;
+                }
             }
             Command::Clear => {
                 self.queue.clear();
@@ -451,11 +495,16 @@ impl Engine {
                 self.cancel_sleep();
                 self.recheck_engaged()?;
             }
-            Command::UpdateItem(item) => {
-                // Métadonnées modifiées (favori, étiquettes) : mise à jour des
-                // entrées de la file qui pointent vers ce morceau.
-                if self.queue.replace_items(&item) {
+            Command::UpdateItems(items) => {
+                let updated = self.queue.replace_items(&items);
+                if !updated.is_empty() {
                     self.publish_queue();
+                    // Un morceau sauté faute de fichier est peut-être lisible.
+                    for uid in &updated {
+                        self.unreadable.remove(uid);
+                    }
+                    self.next_failed = None;
+                    self.recheck_engaged()?;
                 }
             }
             Command::Shutdown => {}
@@ -1095,14 +1144,21 @@ impl Engine {
         self.carry = None;
         self.ending = false;
         self.fade_in_next_start = false;
-        self.set_status(PlaybackStatus::Chargement);
+        // Une file préparée en pause ne « charge » pas : le service Android
+        // prendrait le son à une autre application.
+        if play {
+            self.set_status(PlaybackStatus::Chargement);
+        }
 
+        let asked = (entry.uid, position);
         let mut entry = entry;
+        let mut position = position;
         let mut passage = passage;
-        let mut attempts = 0;
+        let mut unreadable = Unreadable::default();
         loop {
             match self.open_at(&entry, position) {
                 Ok((p, at)) => {
+                    self.report_unreadable(unreadable, false);
                     let r = self.start_pipeline(p, at, play, passage);
                     if r.is_err() {
                         // Sortie impossible à ouvrir : pas d'attente infinie.
@@ -1111,20 +1167,22 @@ impl Engine {
                     return r;
                 }
                 Err(e) => {
-                    self.report(&e);
-                    attempts += 1;
-                    match self.queue.manual_next(entry.uid) {
-                        Some(n) if attempts < self.queue.len() && n.uid != entry.uid => {
-                            entry = n;
-                            passage = self.new_passage();
-                        }
-                        _ => {
-                            self.queue.set_current_uid(entry.uid);
-                            self.publish_queue();
-                            self.set_status(PlaybackStatus::Arret);
-                            return Ok(());
-                        }
-                    }
+                    unreadable.add(&e);
+                    let next = (unreadable.count < MAX_UNREADABLE)
+                        .then(|| self.queue.manual_next(entry.uid))
+                        .flatten()
+                        .filter(|n| n.uid != asked.0 && n.uid != entry.uid);
+                    let Some(n) = next else {
+                        // La file reste sur le morceau demandé, prête à
+                        // reprendre quand le support reviendra.
+                        self.report_unreadable(unreadable, true);
+                        self.stop_unloaded(asked.0, asked.1);
+                        return Ok(());
+                    };
+                    entry = n;
+                    // La position demandée était celle d'un autre morceau.
+                    position = 0.0;
+                    passage = self.new_passage();
                 }
             }
         }
@@ -1625,9 +1683,10 @@ impl Engine {
             return Ok(());
         }
         let mut candidate = self.queue.auto_next(uid);
-        let mut tries = 0;
+        let mut unreadable = Unreadable::default();
         loop {
             let Some(entry) = candidate.clone() else {
+                self.report_unreadable(unreadable, false);
                 self.ending = true;
                 return Ok(());
             };
@@ -1642,14 +1701,15 @@ impl Engine {
             };
             match chained {
                 Ok(()) => {
+                    self.report_unreadable(unreadable, false);
                     self.unreadable.remove(&entry.uid);
                     return Ok(());
                 }
                 Err(e) => {
-                    self.report(&e);
+                    unreadable.add(&e);
                     self.unreadable.insert(entry.uid);
-                    tries += 1;
-                    if tries >= self.queue.len() {
+                    if unreadable.count >= MAX_UNREADABLE.min(self.queue.len()) {
+                        self.report_unreadable(unreadable, true);
                         self.ending = true;
                         return Ok(());
                     }
@@ -1710,7 +1770,7 @@ impl Engine {
     }
 
     fn crossfade_due(&self) -> bool {
-        if self.settings.crossfade_ms == 0 || self.xfade.is_some() || self.next_failed.is_some() {
+        if self.settings.crossfade_ms == 0 || self.xfade.is_some() {
             return false;
         }
         if self.sleep.as_ref().map(|s| s.end_of_track).unwrap_or(false) {
@@ -1722,8 +1782,9 @@ impl Engine {
         }
         let Some(rem) = cur.remaining() else { return false };
         let Some(next) = self.queue.auto_next(cur.entry.uid) else { return false };
-        if next.uid == cur.entry.uid {
+        if next.uid == cur.entry.uid || self.next_failed == Some(next.uid) {
             // Répéter un morceau : enchaînement sans blanc, pas de fondu.
+            // Suivant illisible : rien à fondre, il sera sauté.
             return false;
         }
         let xf = self.crossfade_length(cur, &next);
@@ -2175,10 +2236,15 @@ impl Engine {
                     &[&crate::i18n::dec(format!("{:.1}", self.settings.crossfade_ms as f64 / 1000.0))],
                 ));
             }
-            if info.lossless && info.bits > cfg.format.exact_bits() {
+            // La chaîne travaille en flottant 32 bits : une source flottante y
+            // passe telle quelle, des entiers de 32 bits perdent les 8 derniers,
+            // même vers une sortie 32 bits.
+            let float_source = info.codec.starts_with("pcm_f32") && matches!(cfg.format, OutFormat::F32 | OutFormat::I32);
+            let carried = cfg.format.exact_bits().min(CHAIN_BITS);
+            if info.lossless && info.bits > carried && !float_source {
                 processing.push(crate::i18n::tf(
                     "sp_reduced_precision",
-                    &[&info.bits, &cfg.format.exact_bits(), &cfg.format.label()],
+                    &[&info.bits, &carried, &cfg.format.label()],
                 ));
                 altering = true;
             }

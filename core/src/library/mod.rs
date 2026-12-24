@@ -4,6 +4,7 @@
 pub mod artwork;
 pub mod db;
 pub mod labels;
+mod m3u;
 pub mod metadata;
 pub mod models;
 pub mod scan_gate;
@@ -12,7 +13,7 @@ pub mod scanner;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -22,7 +23,7 @@ use crate::audio::quality;
 use crate::demux::ReplayGainInfo;
 use crate::error::{CoreError, Result};
 use crate::player::PlayItem;
-use crate::util::{fold, index_letter, now_ms, sort_key};
+use crate::util::{fold, folder_name, index_letter, now_ms, sort_key};
 
 use artwork::ArtworkCache;
 use db::Db;
@@ -59,13 +60,6 @@ fn placeholders(n: usize) -> String {
     (1..=n).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",")
 }
 
-fn folder_name(folder: &str) -> String {
-    Path::new(folder)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| folder.to_string())
-}
-
 fn row_to_track(r: &Row) -> rusqlite::Result<(TrackInfo, PlayItem)> {
     let lossless: bool = r.get::<_, i64>(19)? != 0;
     let immersive: String = r.get(21)?;
@@ -100,7 +94,7 @@ fn row_to_track(r: &Row) -> rusqlite::Result<(TrackInfo, PlayItem)> {
         bits,
         bitrate_kbps: bitrate,
         channels,
-        channel_layout: r.get(18)?,
+        channel_layout: labels::layout_label(&r.get::<_, String>(18)?, channels),
         badges: badges(lossless, hires, dsd, &immersive, channels),
         favorite: r.get::<_, i64>(23)? != 0,
         play_count: r.get::<_, i64>(24)? as u32,
@@ -138,11 +132,14 @@ fn row_to_track(r: &Row) -> rusqlite::Result<(TrackInfo, PlayItem)> {
 }
 
 /// Requête FTS5 sûre : chaque mot devient un préfixe entre guillemets.
+/// L'index découpe lui-même les mots et ignore les accents selon ses propres
+/// règles : les retirer ici rendrait introuvables le coréen, « が » ou « й »,
+/// dont le signe fait partie de la lettre.
 fn fts_query(q: &str) -> Option<String> {
-    let tokens: Vec<String> = fold(q)
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+    let tokens: Vec<String> = q
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .map(|w| format!("\"{}\"*", w.replace('\0', "").replace('"', "\"\"")))
         .collect();
     (!tokens.is_empty()).then(|| tokens.join(" "))
 }
@@ -160,25 +157,27 @@ impl Library {
     }
 
     /// Analyse les dossiers puis oublie les pochettes qui ont pu changer.
+    /// Renvoie aussi les morceaux dont le fichier a changé de place (ancien
+    /// identifiant, identifiant actuel), pour la file en cours.
     pub fn scan(
         &self,
         roots: &[String],
         full: bool,
         cancel: &AtomicBool,
         progress: &(dyn Fn(u32, u32, &str) + Sync),
-    ) -> Result<ScanSummary> {
-        let mut changes = scanner::ArtChanges::default();
+    ) -> (Result<ScanSummary>, Vec<(i64, i64)>) {
+        let mut changes = scanner::Changes::default();
         let summary = scanner::scan(&self.db, roots, full, cancel, progress, &mut changes);
         if let Err(e) = self.add_changed_folder_images(&mut changes) {
             log::warn!("images de dossier : {e}");
         }
-        self.art.refresh(&changes.keys);
-        summary
+        self.art.refresh(&changes.art_keys);
+        (summary, changes.moved)
     }
 
     /// Une image de dossier plus récente que la pochette en cache : à relire,
     /// même si aucun morceau n'a changé.
-    fn add_changed_folder_images(&self, changes: &mut scanner::ArtChanges) -> Result<()> {
+    fn add_changed_folder_images(&self, changes: &mut scanner::Changes) -> Result<()> {
         if changes.images.is_empty() {
             return Ok(());
         }
@@ -190,7 +189,7 @@ impl Library {
             let Some(changed) = changes.images.get(&folder) else { continue };
             let key: String = r.get(1)?;
             if self.art.generated_ms(&key).map(|t| *changed >= t).unwrap_or(false) {
-                changes.keys.insert(key);
+                changes.art_keys.insert(key);
             }
         }
         Ok(())
@@ -499,7 +498,7 @@ impl Library {
             }
             return Ok(FolderListing {
                 path: String::new(),
-                name: "Dossiers".into(),
+                name: crate::i18n::t("folders").into(),
                 parent: None,
                 folders,
                 tracks: Vec::new(),
@@ -938,9 +937,12 @@ impl Library {
         items.iter().enumerate().filter(|(_, (_, shown))| *shown).nth(n).map(|(i, _)| i)
     }
 
-    pub fn remove_from_playlist(&self, id: i64, position: u32) -> Result<()> {
+    /// Retire le morceau affiché au rang `position`, s'il s'agit bien de
+    /// `track_id` : un second appui rapide ne retire pas le suivant.
+    pub fn remove_from_playlist(&self, id: i64, position: u32, track_id: i64) -> Result<()> {
         self.rewrite_playlist(id, |v| {
-            if let Some(i) = Self::shown_rank(v, position as usize) {
+            let rank = Self::shown_rank(v, position as usize);
+            if let Some(i) = rank.filter(|i| v[*i].0 == track_id) {
                 v.remove(i);
             }
         })
@@ -984,72 +986,42 @@ impl Library {
         Ok(())
     }
 
-    /// Importe un fichier M3U/M3U8 ; renvoie l'identifiant de la liste créée.
-    pub fn import_m3u(&self, src: &str, name: Option<String>) -> Result<i64> {
+    /// Importe un fichier M3U/M3U8. `name` : nom proposé, sauf si le fichier
+    /// en contient un.
+    pub fn import_m3u(&self, src: &str, name: Option<String>) -> Result<PlaylistImport> {
         let bytes = std::fs::read(src)?;
-        let text = crate::demux::cue::decode_text(&bytes);
-        let base: PathBuf = Path::new(src).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let mut title = name.unwrap_or_else(|| {
-            Path::new(src)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| crate::i18n::t("imported_playlist").into())
-        });
-        let mut ids = Vec::new();
-        for line in text.lines() {
-            let l = line.trim();
-            if l.is_empty() {
-                continue;
-            }
-            if let Some(n) = l.strip_prefix("#PLAYLIST:") {
-                if !n.trim().is_empty() {
-                    title = n.trim().to_string();
-                }
-                continue;
-            }
-            if l.starts_with('#') {
-                continue;
-            }
-            let entry = l.replace('\\', "/");
-            let entry = entry.strip_prefix("file://").unwrap_or(&entry).to_string();
-            let p = if Path::new(&entry).is_absolute() {
-                PathBuf::from(&entry)
-            } else {
-                base.join(&entry)
-            };
-            if let Some(id) = self.find_track_id(&p)? {
-                ids.push(id);
-            }
-        }
-        let id = self.create_playlist(&title)?;
-        self.add_to_playlist(id, &ids)?;
-        Ok(id)
-    }
-
-    fn find_track_id(&self, p: &Path) -> Result<Option<i64>> {
-        let c = self.db.read.lock();
-        let s = p.to_string_lossy();
-        let exact: Option<i64> = c
-            .query_row(
-                "SELECT id FROM present_tracks WHERE path = ?1 ORDER BY cue_index LIMIT 1",
-                params![s],
-                |r| r.get(0),
-            )
-            .ok();
-        if exact.is_some() {
-            return Ok(exact);
-        }
-        let Some(fname) = p.file_name().map(|f| f.to_string_lossy().to_lowercase()) else {
-            return Ok(None);
+        let parsed = m3u::parse(&crate::demux::cue::decode_text(&bytes));
+        let title = parsed.title.or(name).unwrap_or_else(|| crate::i18n::t("imported_playlist").into());
+        let known: Vec<m3u::Known> = {
+            let c = self.db.read.lock();
+            let mut st = c.prepare(
+                "SELECT id, path, artist, title, duration_ms FROM present_tracks ORDER BY path, cue_index",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok(m3u::Known {
+                    id: r.get(0)?,
+                    path: r.get(1)?,
+                    artist: r.get(2)?,
+                    title: r.get(3)?,
+                    duration_ms: r.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
         };
-        let found: Option<i64> = c
-            .query_row(
-                "SELECT id FROM present_tracks WHERE lower(filename) = ?1 LIMIT 1",
-                params![fname],
-                |r| r.get(0),
-            )
-            .ok();
-        Ok(found)
+        let ids: Vec<i64> = m3u::resolve(&parsed.entries, &known).into_iter().flatten().collect();
+        let id = if ids.is_empty() {
+            None
+        } else {
+            let id = self.create_playlist(&title)?;
+            self.add_to_playlist(id, &ids)?;
+            Some(id)
+        };
+        Ok(PlaylistImport {
+            id,
+            name: title.trim().to_string(),
+            found: ids.len() as u32,
+            total: parsed.entries.len() as u32,
+        })
     }
 
     // ------------------------------------------------------------------

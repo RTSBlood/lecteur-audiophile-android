@@ -104,7 +104,7 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val d = decalage.floatValue
-                            if (abs(d) > seuil) Moteur.lancer { if (d < 0) next() else previous() }
+                            if (abs(d) > seuil) Moteur.commander { if (d < 0) next() else previous() }
                             decalage.floatValue = 0f
                         },
                         onDragCancel = { decalage.floatValue = 0f },
@@ -115,8 +115,8 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                 }
                 .semantics {
                     customActions = listOf(
-                        CustomAccessibilityAction(tr(R.string.next_track)) { Moteur.lancer { next() }; true },
-                        CustomAccessibilityAction(tr(R.string.prev_track)) { Moteur.lancer { previous() }; true },
+                        CustomAccessibilityAction(tr(R.string.next_track)) { Moteur.commander { next() }; true },
+                        CustomAccessibilityAction(tr(R.string.prev_track)) { Moteur.commander { previous() }; true },
                     )
                 }
                 .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
@@ -142,10 +142,10 @@ fun MiniLecteur(onOuvrir: () -> Unit) {
                     )
                 }
             }
-            IconButton(onClick = { Moteur.lancer { toggle() } }) {
+            IconButton(onClick = { Moteur.commander { toggle() } }) {
                 Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play))
             }
-            IconButton(onClick = { Moteur.lancer { next() } }) {
+            IconButton(onClick = { Moteur.commander { next() } }) {
                 Icon(Icons.Rounded.SkipNext, tr(R.string.next_track))
             }
         }

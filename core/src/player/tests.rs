@@ -7,8 +7,8 @@
 //! fichier simulé, par des champs séparés par « ; » :
 //! `dur` (secondes, 5 par défaut), `rate` (44100), `bits` (16), `dsd=1`,
 //! `dopseul=1` (DSD sans décodage PCM possible), `absent=1` (fichier
-//! introuvable), `seekko=1` (recherche toujours en erreur) et `hw=1`
-//! (décodeur matériel).
+//! introuvable), `seekko=1` (recherche toujours en erreur), `hw=1`
+//! (décodeur matériel) et `float=1` (échantillons flottants 32 bits).
 //!
 //! Les identifiants de file étant attribués dans l'ordre d'ajout à partir de
 //! 1, chaque essai numérote ses morceaux de même : `uid` = `track_id`.
@@ -206,7 +206,7 @@ fn retirer_le_morceau_deja_engage() {
     b.play(&["dur=4", "dur=1", "dur=1", "dur=1"]);
     b.wait_position(1, LATE);
     let before = b.position();
-    b.send(Command::Remove(1));
+    b.send(Command::Remove(2));
     pause(0.3);
     // Le morceau en cours continue, sans recul ni saut.
     assert_eq!(b.current(), Some(1));
@@ -235,7 +235,7 @@ fn deplacer_un_morceau_en_fin_de_morceau() {
     let b = Bench::new();
     b.play(&["dur=4", "dur=1", "dur=1"]);
     b.wait_position(1, LATE);
-    b.send(Command::Move(2, 1));
+    b.send(Command::Move { uid: 3, to: 1 });
     b.wait_end();
     assert_eq!(b.heard(), vec![1, 3, 2]);
 }
@@ -311,7 +311,7 @@ fn retirer_un_morceau_en_attente_de_reouverture() {
     let b = Bench::new();
     b.play(&["dur=4", "dur=1;rate=96000", "dur=1", "dur=1"]);
     b.wait_position(1, LATE);
-    b.send(Command::Remove(1));
+    b.send(Command::Remove(2));
     b.wait_end();
     assert_eq!(b.announced(), vec![1, 3, 4]);
 }
@@ -326,7 +326,7 @@ fn retirer_le_morceau_entrant_d_un_fondu() {
     b.play(&["dur=6", "dur=4", "dur=4"]);
     // Le fondu (à partir de 4 s) est décodé mais pas encore audible.
     b.wait_position(1, 3.0);
-    b.send(Command::Remove(1));
+    b.send(Command::Remove(2));
     b.wait_position(3, 0.5);
     assert_eq!(b.heard(), vec![1, 3]);
 }
@@ -339,7 +339,7 @@ fn modifier_la_file_en_pause() {
     b.send(Command::Pause);
     b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
     let at = b.position();
-    b.send(Command::Remove(1));
+    b.send(Command::Remove(2));
     pause(0.2);
     assert_eq!(b.status(), PlaybackStatus::Pause);
     assert!((b.position() - at).abs() < 0.1, "{at} -> {}", b.position());
@@ -377,6 +377,115 @@ fn minuterie_fin_de_morceau_annulee_tard() {
     b.send(Command::CancelSleepTimer);
     b.wait_end();
     assert_eq!(b.announced(), vec![1, 2]);
+}
+
+/// Reprise de session en pause, à `position` secondes.
+fn restore(specs: &[&str], position: f64) -> Command {
+    Command::Restore {
+        items: specs.iter().enumerate().map(|(i, s)| item(i as i64 + 1, s)).collect(),
+        original: None,
+        start: 0,
+        position,
+        shuffle: false,
+        play: false,
+    }
+}
+
+#[test]
+fn support_retire_un_seul_message_et_file_conservee() {
+    let b = Bench::new();
+    let mut specs = vec!["dur=1"];
+    specs.extend(["absent=1"; 60]);
+    b.play(&specs);
+    b.wait_end();
+    assert_eq!((b.errors(), b.queue().len(), b.current()), (1, 61, Some(1)));
+    // Au chargement : la file reste sur le morceau demandé et sa position.
+    let b = Bench::new();
+    b.send(restore(&["absent=1"; 60], 12.0));
+    b.wait("message", |b| b.errors() == 1);
+    pause(0.1);
+    assert_eq!((b.errors(), b.queue().len(), b.current()), (1, 60, Some(1)));
+    assert_eq!(b.status(), PlaybackStatus::Arret);
+    assert!((b.position() - 12.0).abs() < 0.01);
+}
+
+#[test]
+fn quelques_fichiers_illisibles_sont_sautes() {
+    let b = Bench::new();
+    b.play(&["dur=1", "absent=1", "absent=1", "absent=1", "dur=1"]);
+    b.wait_end();
+    assert_eq!(b.heard(), vec![1, 5]);
+    assert_eq!(b.errors(), 1);
+}
+
+#[test]
+fn reprise_d_un_fichier_disparu_au_debut_du_suivant() {
+    let b = Bench::new();
+    b.send(restore(&["absent=1", "dur=30"], 12.0));
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    assert_eq!(b.current(), Some(2));
+    assert!(b.position() < 0.01, "{}", b.position());
+}
+
+#[test]
+fn file_preparee_en_pause_sans_annoncer_de_chargement() {
+    let b = Bench::new();
+    b.send(restore(&["dur=30"], 5.0));
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    let loading = |b: &Bench| {
+        let ev = b.events.lock();
+        ev.iter().filter(|e| matches!(e, PlayerEvent::Status(PlaybackStatus::Chargement))).count()
+    };
+    assert_eq!(loading(&b), 0);
+    b.play(&["dur=30"]);
+    b.wait("lecture", |b| b.status() == PlaybackStatus::Lecture);
+    assert_eq!(loading(&b), 1);
+}
+
+#[test]
+fn fondu_enchaine_apres_un_fichier_illisible() {
+    let s = AudioSettings {
+        crossfade_ms: 1000,
+        ..Default::default()
+    };
+    let b = Bench::with(s, false);
+    b.play(&["dur=2", "absent=1", "dur=3", "dur=3"]);
+    b.wait_position(3, 0.05);
+    let t = Instant::now();
+    b.wait_position(4, 0.0);
+    // Fondu d'une seconde : le 4 commence 2 s après le 3, pas 3 s.
+    let gap = t.elapsed().as_secs_f64();
+    assert!(gap > 1.5 && gap < 2.5, "{gap}");
+}
+
+#[test]
+fn double_retrait_et_changement_en_pause() {
+    let b = Bench::new();
+    b.play(&["dur=30", "dur=30", "dur=30", "dur=30"]);
+    b.wait_position(1, 0.1);
+    // Double appui sur la même ligne : un seul morceau retiré.
+    b.send(Command::Remove(2));
+    b.send(Command::Remove(2));
+    b.send(Command::Pause);
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    assert_eq!(b.queue(), vec![1, 3, 4]);
+    b.send(Command::JumpTo { uid: 4, keep_paused: true });
+    b.wait("morceau 4", |b| b.current() == Some(4));
+    pause(0.1);
+    assert_eq!(b.status(), PlaybackStatus::Pause);
+    b.send(Command::JumpTo { uid: 3, keep_paused: false });
+    b.wait("lecture du 3", |b| b.current() == Some(3) && b.status() == PlaybackStatus::Lecture);
+}
+
+#[test]
+fn fichier_deplace_pendant_la_lecture() {
+    let b = Bench::new();
+    b.play(&["dur=3", "absent=1", "dur=1"]);
+    // Le 2 est déjà sauté : le 3 est engagé à sa place.
+    b.wait_position(1, 1.5);
+    b.send(Command::UpdateItems(HashMap::from([(2, item(2, "dur=1"))])));
+    b.wait_end();
+    assert_eq!(b.heard(), vec![1, 2, 3]);
 }
 
 // ---------------------------------------------------------------- écoutes
@@ -613,4 +722,17 @@ fn vingt_quatre_bits_apres_seize_en_bit_perfect() {
     assert_eq!(b.p.shared.ao.read().as_ref().unwrap().config.format, OutFormat::I32);
     assert_eq!(b.signal().quality, SignalQuality::BitPerfect);
     assert_eq!(b.android.prepared.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trente_deux_bits_annonces_sans_exces() {
+    let b = Bench::with(bit_perfect(true), true);
+    b.play(&["bits=32;dur=4", "bits=32;float=1;dur=4"]);
+    b.wait_position(1, 0.2);
+    // Des entiers de 32 bits passent par une chaîne exacte jusqu'à 24 bits.
+    assert_eq!(b.signal().quality, SignalQuality::Traite);
+    assert_eq!(b.signal().processing.len(), 1);
+    // Une source flottante, elle, est transmise telle quelle.
+    b.wait_position(2, 0.2);
+    assert_eq!(b.signal().quality, SignalQuality::BitPerfect);
 }

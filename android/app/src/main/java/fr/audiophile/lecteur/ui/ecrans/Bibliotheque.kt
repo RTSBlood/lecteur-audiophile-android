@@ -80,8 +80,11 @@ import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.core.TrackSort
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.BarreAlphabetique
+import fr.audiophile.lecteur.ui.components.BibliothequeVide
 import fr.audiophile.lecteur.ui.components.BulleLettre
+import fr.audiophile.lecteur.ui.components.Chargement
 import fr.audiophile.lecteur.ui.components.EtatVide
+import fr.audiophile.lecteur.ui.components.LARGEUR_ALPHABET
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.MargeEcran
 import fr.audiophile.lecteur.ui.components.MenuArtiste
@@ -200,12 +203,20 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
     var menuMorceau by remember { mutableStateOf<TrackInfo?>(null) }
     var menuIntelligente by remember { mutableStateOf<SmartPlaylist?>(null) }
     val etat by Moteur.etat.collectAsState()
-    val recents = donnees(emptyList<TrackInfo>(), Domaines.HISTORIQUE) { recentlyPlayed(20u) }
-    val ajouts = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX) { recentAlbums(20u) }
+    val recentsLus = donnees(emptyList<TrackInfo>(), Domaines.HISTORIQUE) { recentlyPlayed(20u) }
+    val ajoutsLus = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX) { recentAlbums(20u) }
     val stats = donnees<LibraryStats?>(null, Domaines.MORCEAUX) { stats() }
 
+    // Tout d'un coup : l'accueil retrouve sa position au retour.
+    if (recentsLus == null || ajoutsLus == null) {
+        Chargement()
+        return
+    }
+    val recents: List<TrackInfo> = recentsLus
+    val ajouts: List<AlbumInfo> = ajoutsLus
+
     if (stats != null && stats.tracks == 0u) {
-        EtatVide(
+        BibliothequeVide(
             Icons.Rounded.LibraryMusic,
             tr(R.string.library_empty),
             tr(R.string.library_empty_text),
@@ -235,7 +246,7 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
                             Text(t.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         val joue = etat?.status == PlaybackStatus.LECTURE
-                        FilledIconButton(onClick = { Moteur.lancer { toggle() } }) {
+                        FilledIconButton(onClick = { Moteur.commander { toggle() } }) {
                             Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play))
                         }
                     }
@@ -341,9 +352,9 @@ private fun OngletTitres() {
     var tri by rememberSaveable { mutableStateOf(TrackSort.TITRE) }
     // Le tri par écoutes dépend aussi de l'historique.
     val domaines = if (tri == TrackSort.ECOUTES) Domaines.HISTORIQUE else Domaines.MORCEAUX
-    val morceaux = donnees(emptyList<TrackInfo>(), domaines, tri) { tracks(tri) }
+    val morceaux = donnees(emptyList<TrackInfo>(), domaines, tri) { tracks(tri) } ?: return Chargement()
     if (morceaux.isEmpty()) {
-        EtatVide(Icons.Rounded.LibraryMusic, tr(R.string.no_tracks), tr(R.string.no_tracks_text))
+        BibliothequeVide(Icons.Rounded.LibraryMusic, tr(R.string.no_tracks), tr(R.string.no_tracks_text))
         return
     }
     ListeMorceaux(
@@ -374,18 +385,18 @@ private fun OngletTitres() {
 @Composable
 private fun OngletArtistes() {
     val nav = LocalNav.current
-    val artistes = donnees(emptyList<ArtistInfo>(), Domaines.MORCEAUX) { artists() }
+    val artistes = donnees(emptyList<ArtistInfo>(), Domaines.MORCEAUX) { artists() } ?: return Chargement()
     val etat = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptique = LocalHapticFeedback.current
     var lettre by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<ArtistInfo?>(null) }
     if (artistes.isEmpty()) {
-        EtatVide(Icons.Rounded.Person, tr(R.string.no_artists), tr(R.string.no_artists_text))
+        BibliothequeVide(Icons.Rounded.Person, tr(R.string.no_artists), tr(R.string.no_artists_text))
         return
     }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = etat, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(state = etat, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp, end = LARGEUR_ALPHABET)) {
             items(artistes, key = { it.name }) { a ->
                 Row(
                     Modifier
@@ -446,9 +457,9 @@ private val TRIS_ALBUMS get() = listOf(
 @Composable
 private fun OngletAlbums() {
     var tri by rememberSaveable { mutableStateOf(AlbumSort.ARTISTE) }
-    val albums = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX, tri) { albums(tri) }
+    val albums = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX, tri) { albums(tri) } ?: return Chargement()
     if (albums.isEmpty()) {
-        EtatVide(Icons.Rounded.Album, tr(R.string.no_albums), tr(R.string.no_albums_text))
+        BibliothequeVide(Icons.Rounded.Album, tr(R.string.no_albums), tr(R.string.no_albums_text))
         return
     }
     LazyVerticalGrid(
@@ -474,11 +485,11 @@ private fun OngletAlbums() {
 @Composable
 private fun OngletGenres() {
     val nav = LocalNav.current
-    val genres = donnees(emptyList<GenreInfo>(), Domaines.MORCEAUX) { genres() }
+    val genres = donnees(emptyList<GenreInfo>(), Domaines.MORCEAUX) { genres() } ?: return Chargement()
     val haptique = LocalHapticFeedback.current
     var menu by remember { mutableStateOf<GenreInfo?>(null) }
     if (genres.isEmpty()) {
-        EtatVide(Icons.Rounded.LibraryMusic, tr(R.string.no_genres), tr(R.string.no_genres_text))
+        BibliothequeVide(Icons.Rounded.LibraryMusic, tr(R.string.no_genres), tr(R.string.no_genres_text))
         return
     }
     LazyVerticalGrid(
@@ -525,7 +536,7 @@ private fun OngletGenres() {
 
 @Composable
 private fun OngletFavoris() {
-    val favoris = donnees(emptyList<TrackInfo>(), Domaines.FAVORIS) { favorites() }
+    val favoris = donnees(emptyList<TrackInfo>(), Domaines.FAVORIS) { favorites() } ?: return Chargement()
     if (favoris.isEmpty()) {
         EtatVide(
             Icons.Rounded.Favorite,

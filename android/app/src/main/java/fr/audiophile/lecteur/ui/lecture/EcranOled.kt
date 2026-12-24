@@ -51,6 +51,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -262,6 +264,7 @@ fun EcranOled(onFermer: () -> Unit) {
                 val infos: @Composable () -> Unit = {
                     InfosOled(
                         t = t,
+                        uid = uid,
                         lignes = lignes,
                         position = position,
                         duree = duree,
@@ -333,6 +336,7 @@ private fun PochetteOled(t: TrackInfo, teintes: Teintes, modifier: Modifier) {
 @Composable
 private fun InfosOled(
     t: TrackInfo,
+    uid: ULong?,
     lignes: List<LyricLine>,
     position: State<Long>,
     duree: Long,
@@ -382,7 +386,9 @@ private fun InfosOled(
             )
         }
         Spacer(Modifier.height(if (recherche) 12.dp else 24.dp))
-        BarreOled(pos, duree, recherche, teintes, onInteraction)
+        // Une barre par morceau : un glissement commencé sur le précédent est
+        // abandonné au lieu de rester figé ou de s'appliquer au nouveau.
+        key(uid) { BarreOled(pos, duree, recherche, teintes, onInteraction) }
         Spacer(Modifier.height(16.dp))
         // Masquées par la protection renforcée : invisibles, mais leur place
         // est gardée (rien ne bouge quand elles reviennent).
@@ -391,11 +397,11 @@ private fun InfosOled(
             horizontalArrangement = Arrangement.spacedBy(28.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { Moteur.lancer { previous() } }, modifier = Modifier.size(56.dp)) {
+            IconButton(onClick = { Moteur.commander { previous() } }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Rounded.SkipPrevious, tr(R.string.prev_track), Modifier.size(34.dp), tint = teintes.principal)
             }
             IconButton(
-                onClick = { Moteur.lancer { toggle() } },
+                onClick = { Moteur.commander { toggle() } },
                 modifier = Modifier
                     .size(72.dp)
                     .border(1.dp, teintes.piste, CircleShape),
@@ -407,7 +413,7 @@ private fun InfosOled(
                     tint = teintes.principal,
                 )
             }
-            IconButton(onClick = { Moteur.lancer { next() } }, modifier = Modifier.size(56.dp)) {
+            IconButton(onClick = { Moteur.commander { next() } }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Rounded.SkipNext, tr(R.string.next_track), Modifier.size(34.dp), tint = teintes.principal)
             }
         }
@@ -424,6 +430,9 @@ private fun InfosOled(
 private fun BarreOled(position: Long, duree: Long, recherche: Boolean, teintes: Teintes, onInteraction: (Boolean) -> Unit) {
     var glisse by remember { mutableStateOf<Float?>(null) }
     var cible by remember { mutableStateOf<Long?>(null) }
+    val dureeActuelle by rememberUpdatedState(duree)
+    val interagir by rememberUpdatedState(onInteraction)
+    DisposableEffect(Unit) { onDispose { if (glisse != null) interagir(false) } }
     LaunchedEffect(position) {
         cible?.let { c -> if (abs(position - c) < 1_500L) cible = null }
     }
@@ -437,28 +446,28 @@ private fun BarreOled(position: Long, duree: Long, recherche: Boolean, teintes: 
     val fraction = affiche.toFloat() / duree
 
     fun aller(v: Float) {
-        val t = (v.coerceIn(0f, 1f) * duree).toLong()
+        val t = (v.coerceIn(0f, 1f) * dureeActuelle).toLong()
         cible = t
-        Moteur.lancer { seek(t) }
+        Moteur.commander { seek(t) }
     }
 
     val geste = if (recherche) {
         Modifier
-            .pointerInput(duree) { detectTapGestures { o -> aller(o.x / size.width) } }
-            .pointerInput(duree) {
+            .pointerInput(Unit) { detectTapGestures { o -> aller(o.x / size.width) } }
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { o ->
                         glisse = (o.x / size.width).coerceIn(0f, 1f)
-                        onInteraction(true)
+                        interagir(true)
                     },
                     onDragEnd = {
                         glisse?.let { aller(it) }
                         glisse = null
-                        onInteraction(false)
+                        interagir(false)
                     },
                     onDragCancel = {
                         glisse = null
-                        onInteraction(false)
+                        interagir(false)
                     },
                 ) { change, _ ->
                     change.consume()

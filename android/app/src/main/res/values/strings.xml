@@ -3,6 +3,7 @@
 <resources>
     <string name="about">About</string>
     <string name="about_text">Lecteur Audiophile %1$s (version %2$s)\nRust playback engine inspired by mpv, FFmpeg and MediaCodec decoding, AAudio output.\nComponents licensed under LGPL 2.1 or later (mpv, FFmpeg).</string>
+    <string name="access_denied_text">Android no longer shows the request after two refusals. Allow access to music and audio in the app settings.</string>
     <string name="access_granted">✓ Access granted</string>
     <string name="active">Active</string>
     <string name="add_favorite">Add to favorites</string>
@@ -117,6 +118,7 @@
     <string name="fixed_48">Fixed 48 kHz</string>
     <string name="fixed_88">Fixed 88.2 kHz</string>
     <string name="fixed_96">Fixed 96 kHz</string>
+    <string name="folder_unusable">This folder cannot be used: choose a folder in the internal storage or on the SD card.</string>
     <string name="fps">Frames per second</string>
     <string name="fps_default">Phone\'s default rate%1$s: smooth scrolling, higher consumption</string>
     <string name="fps_explain">The app only produces %1$s per second and requests %2$s Hz from the display (rates advertised by the phone: %3$s Hz). The system has the final say: an LTPO panel drops on its own down to 1 Hz between two frames, and HyperOS may raise it briefly at each new frame.</string>
@@ -140,6 +142,8 @@
     <string name="hw_dolby_none">No hardware decoder detected: software decoding</string>
     <string name="immersive_dolby">Immersive sound and Dolby</string>
     <string name="import_m3u">Import an M3U playlist</string>
+    <string name="import_none">None of the tracks in this playlist were found in the library.</string>
+    <string name="import_result">“%1$s” imported: %2$s of %3$s</string>
     <string name="info_bitrate">Bitrate</string>
     <string name="info_channels">Channels</string>
     <string name="info_container">Container</string>
@@ -158,6 +162,8 @@
     <string name="library">Library</string>
     <string name="library_empty">Your library is empty</string>
     <string name="library_empty_text">Add music folders in the settings, then start the scan.</string>
+    <string name="library_scanning">Scan in progress…</string>
+    <string name="library_scanning_text">Your tracks will appear when the scan is finished.</string>
     <string name="limit_fps">Limit the frame rate</string>
     <string name="limiter">Anti-clipping limiter</string>
     <string name="limiter_desc">Only acts if the equalizer or the gain exceed 0 dBFS</string>
@@ -220,6 +226,7 @@
     <string name="oled_seek_desc">Tap or drag along the bar to change position</string>
     <string name="one_hour">1 hour</string>
     <string name="open_album">Open album</string>
+    <string name="open_app_settings">Open the app settings</string>
     <string name="open_artist">Open artist</string>
     <string name="open_folder">Open folder</string>
     <string name="open_genre">Open genre</string>
@@ -281,6 +288,7 @@
     <string name="reset">Reset</string>
     <string name="resume_playback">Resume playback</string>
     <string name="resync">Resync</string>
+    <string name="retry">Retry</string>
     <string name="rg_album">Per album</string>
     <string name="rg_auto">Automatic (album if played in order)</string>
     <string name="rg_clip">Clipping prevention</string>
@@ -327,6 +335,7 @@
     <string name="spatial_disabled">Available, disabled in Android settings</string>
     <string name="spatial_head_tracking">Active, with head tracking</string>
     <string name="spatial_unsupported">Not supported by this device</string>
+    <string name="start_failed_title">The app could not start</string>
     <string name="step_decoding">Decoding</string>
     <string name="step_output">Output</string>
     <string name="step_processing">Processing</string>

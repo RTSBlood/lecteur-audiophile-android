@@ -204,6 +204,17 @@ object Capacites {
         )
     }
 
+    @Volatile
+    private var verification: (() -> Unit)? = null
+
+    /**
+     * Réinterroge Android peu après l'ouverture d'une sortie : changer de
+     * sortie depuis le panneau multimédia n'ajoute ni ne retire d'appareil.
+     */
+    fun reverifier() {
+        verification?.invoke()
+    }
+
     /** Signale tout changement de sortie (casque branché, Bluetooth, DAC…). */
     fun surveiller(context: Context, rappel: (DeviceCaps) -> Unit) {
         val am = context.getSystemService(AudioManager::class.java)
@@ -219,16 +230,16 @@ object Capacites {
                 }
             }
         }
+        val bientot = {
+            handler.removeCallbacks(maj)
+            handler.postDelayed(maj, 400)
+            Unit
+        }
+        verification = bientot
         am.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                handler.removeCallbacks(maj)
-                handler.postDelayed(maj, 400)
-            }
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = bientot()
 
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                handler.removeCallbacks(maj)
-                handler.postDelayed(maj, 400)
-            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = bientot()
         }, handler)
         if (Build.VERSION.SDK_INT >= 32) {
             val sp = am.spatializer

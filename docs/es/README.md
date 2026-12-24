@@ -212,14 +212,14 @@ core/                           núcleo Rust (cdylib liblecteur_core.so)
   src/
     lib.rs  api.rs  error.rs  i18n.rs  platform.rs  util.rs
     ff/mod.rs                   envoltorios RAII de FFmpeg
-    demux/mod.rs  demux/cue.rs
+    demux/mod.rs  cue.rs  fd.rs
     audio/chmap.rs  chmap_sel.rs  format.rs  quality.rs  ring.rs
     audio/decode/mod.rs  ad_lavc.rs  ad_spdif.rs  ad_dsd.rs  ad_mediacodec.rs
     audio/filter/mod.rs  resample.rs  biquad.rs  eq.rs  crossfeed.rs  binaural.rs  dynamics.rs
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  tests.rs
+            artwork.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 generador de los enlaces Kotlin (anfitrión)
 android/                        proyecto Gradle
@@ -230,11 +230,13 @@ android/                        proyecto Gradle
       engine/   Moteur.kt  CacheFile.kt  Capacites.kt  PontPlateforme.kt
       playback/ PlaybackService.kt  RustPlayer.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
+                Affichage.kt  Documents.kt
       ui/theme/ Theme.kt
       ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt  Navigation.kt
+                 Disposition.kt  Reorganisation.kt
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
-      ui/lecture/ MiniLecteur.kt  EcranLecture.kt  Paroles.kt  Feuilles.kt
+      ui/lecture/ MiniLecteur.kt  EcranLecture.kt  EcranOled.kt  Paroles.kt  Feuilles.kt
       core/     (generado por uniffi: lecteur_core.kt)
     res/        tema, iconos, idiomas:
       values/strings.xml        inglés (por defecto)
@@ -465,6 +467,46 @@ El número de versión figura en `android/app/build.gradle.kts`
 en Ajustes › Acerca de.
 
 ## 5. Historial de versiones
+
+### 3.6.0 (código de versión 9) — listas, búsqueda y llamadas, 30 correcciones
+
+- **La importación de listas** (.m3u/.m3u8) reconoce los archivos por el final
+  de su ruta y después por el título y la duración: ya no se confunden dos
+  «01 - Intro», se leen las direcciones con `%20` (VLC) y se anuncia el
+  resultado («38 de 40 canciones»).
+- **La búsqueda** encuentra títulos coreanos, japoneses, rusos y griegos con
+  acentos.
+- **Llamadas**: el reproductor sigue protegido contra la detención por Android
+  durante una llamada larga, continúa tras dos interrupciones seguidas y se
+  respeta una pausa pedida desde los auriculares durante la llamada. Abrir la
+  aplicación ya no corta el sonido de otra.
+- **«Abrir con»**: se muestran el nombre real del archivo y su propia carátula,
+  se pueden leer adjuntos privados y la cola anterior ya no ocupa el lugar del
+  archivo pedido.
+- **Archivos ilegibles**: una tarjeta SD retirada da un solo mensaje y la cola
+  se conserva, en lugar de miles de errores. Un archivo dañado ya no desactiva
+  el fundido encadenado y la canción que sigue a una desaparecida empieza desde
+  el principio. Una muestra no válida ya no deja mudo el ecualizador. Un
+  archivo de 32 bits enteros ya no se anuncia como bit-perfect cuando se
+  transmiten 24 bits.
+- **Las listas** vuelven a donde las dejó e indican una carga o un análisis en
+  curso en lugar de «ninguna canción». La barra alfabética ya no tapa los
+  botones «⋮». El tiempo restante de la cola disminuye.
+- **Gestos**: un deslizamiento en curso cuando cambia la canción se cancela en
+  lugar de aplicarse a la siguiente; deslizar la carátula en pausa mantiene la
+  pausa. Las acciones muy seguidas se ejecutan en orden.
+- **Letras y etiquetas**: archivos .lrc en UTF-16, líneas
+  `[Verse 1: Nombre]`, varios artistas o géneros por canción, años mal
+  escritos, `ALBUM ARTIST`. Hojas .cue: mayúsculas del nombre de archivo,
+  álbumes de dos discos, pistas de datos.
+- **Primer inicio**: título legible, acceso a los ajustes de la aplicación tras
+  dos rechazos, carpetas inutilizables señaladas. Si la biblioteca no se abre,
+  se muestra el motivo con un botón «Reintentar». Un almacenamiento lleno ya no
+  bloquea el análisis.
+- Accesibilidad: nombres de interruptores y controles deslizantes, ecualizador
+  en decibelios; las ventanas de selección se desplazan en horizontal.
+- Tras un análisis, la cola en curso sigue los archivos movidos. El script de
+  compilación usa la versión del NDK elegida por el proyecto.
 
 ### 3.5.0 (código de versión 8) — favoritos conservados, cola fiable, 15 correcciones
 

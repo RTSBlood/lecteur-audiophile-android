@@ -218,13 +218,14 @@ impl Queue {
         }
     }
 
-    /// Remplace les métadonnées de toutes les entrées du même morceau.
-    pub fn replace_items(&mut self, item: &Arc<PlayItem>) -> bool {
-        let mut changed = false;
+    /// Remplace la fiche des entrées dont le morceau figure dans `items`
+    /// (identifiant en base → fiche à jour). Renvoie les entrées modifiées.
+    pub fn replace_items(&mut self, items: &HashMap<i64, Arc<PlayItem>>) -> Vec<u64> {
+        let mut changed = Vec::new();
         for e in self.entries.iter_mut() {
-            if e.item.track_id == item.track_id && item.track_id >= 0 {
+            if let Some(item) = items.get(&e.item.track_id) {
                 e.item = item.clone();
-                changed = true;
+                changed.push(e.uid);
             }
         }
         changed
@@ -448,6 +449,23 @@ mod tests {
         q.set_shuffle(false);
         assert_eq!(ordre(&q), vec![4, 0, 1, 3, 5, 2]);
         assert_eq!(q.current().unwrap().item.track_id, 2);
+    }
+
+    #[test]
+    fn fiches_des_fichiers_deplaces() {
+        let mut q = Queue::new();
+        q.replace(items(3), 1, false);
+        let moved = Arc::new(PlayItem {
+            track_id: 40,
+            path: "ailleurs".into(),
+            ..Default::default()
+        });
+        let uid = q.entries()[2].uid;
+        assert_eq!(q.replace_items(&HashMap::from([(2, moved)])), vec![uid]);
+        let ids: Vec<i64> = q.entries().iter().map(|e| e.item.track_id).collect();
+        assert_eq!(ids, vec![0, 1, 40]);
+        assert_eq!(q.entries()[2].item.path, "ailleurs");
+        assert!(q.replace_items(&HashMap::from([(2, items(1)[0].clone())])).is_empty());
     }
 
     #[test]

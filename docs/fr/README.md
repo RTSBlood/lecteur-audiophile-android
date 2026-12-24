@@ -214,14 +214,14 @@ core/                           cœur Rust (cdylib liblecteur_core.so)
   src/
     lib.rs  api.rs  error.rs  i18n.rs  platform.rs  util.rs
     ff/mod.rs                   enveloppes RAII FFmpeg
-    demux/mod.rs  demux/cue.rs
+    demux/mod.rs  cue.rs  fd.rs
     audio/chmap.rs  chmap_sel.rs  format.rs  quality.rs  ring.rs
     audio/decode/mod.rs  ad_lavc.rs  ad_spdif.rs  ad_dsd.rs  ad_mediacodec.rs
     audio/filter/mod.rs  resample.rs  biquad.rs  eq.rs  crossfeed.rs  binaural.rs  dynamics.rs
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  tests.rs
+            artwork.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 générateur des liaisons Kotlin (hôte)
 android/                        projet Gradle
@@ -232,11 +232,13 @@ android/                        projet Gradle
       engine/   Moteur.kt  CacheFile.kt  Capacites.kt  PontPlateforme.kt
       playback/ PlaybackService.kt  RustPlayer.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
+                Affichage.kt  Documents.kt
       ui/theme/ Theme.kt
       ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt  Navigation.kt
+                 Disposition.kt  Reorganisation.kt
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
-      ui/lecture/ MiniLecteur.kt  EcranLecture.kt  Paroles.kt  Feuilles.kt
+      ui/lecture/ MiniLecteur.kt  EcranLecture.kt  EcranOled.kt  Paroles.kt  Feuilles.kt
       core/     (généré par uniffi : lecteur_core.kt)
     res/        thème, icônes, langues :
       values/strings.xml        anglais (par défaut)
@@ -467,6 +469,47 @@ Le numéro de version figure dans `android/app/build.gradle.kts`
 est affichée dans Réglages › À propos.
 
 ## 5. Historique des versions
+
+### 3.6.0 (code de version 9) — playlists, recherche et appels, 30 corrections
+
+- **L'import de playlist** (.m3u/.m3u8) reconnaît les fichiers par la fin de
+  leur chemin, puis par le titre et la durée : deux « 01 - Intro » ne sont plus
+  confondus, les adresses avec `%20` (VLC) sont lues, et le résultat est
+  annoncé (« 38 sur 40 morceaux »).
+- **La recherche** trouve les titres coréens, japonais, russes et grecs
+  accentués.
+- **Appels** : le lecteur reste protégé contre l'arrêt par Android pendant un
+  long appel, reprend après deux interruptions de suite, et une pause demandée
+  au casque pendant l'appel est respectée. Ouvrir l'application ne coupe plus
+  le son d'une autre.
+- **« Ouvrir avec »** : le vrai nom du fichier et sa propre pochette
+  s'affichent, les pièces jointes privées peuvent être lues, et l'ancienne file
+  ne prend plus la place du fichier demandé.
+- **Fichiers illisibles** : une carte SD retirée donne un seul message et la
+  file est gardée, au lieu de milliers d'erreurs. Un fichier abîmé ne désactive
+  plus le fondu enchaîné, et le morceau qui suit un fichier disparu commence au
+  début. Un échantillon invalide ne rend plus l'égaliseur muet. Un fichier
+  32 bits entiers n'est plus annoncé « Bit-perfect » quand 24 bits sont
+  transmis.
+- **Les listes** reviennent là où vous les aviez laissées, et indiquent un
+  chargement ou une analyse en cours au lieu de « Aucun morceau ». La barre
+  alphabétique ne recouvre plus les boutons « ⋮ ». La durée restante de la file
+  diminue.
+- **Gestes** : un glissement en cours quand le morceau change est annulé au
+  lieu de s'appliquer au suivant ; balayer la pochette en pause reste en pause.
+  Les actions très rapprochées sont exécutées dans l'ordre.
+- **Paroles et étiquettes** : fichiers .lrc en UTF-16, lignes
+  `[Verse 1: Nom]`, plusieurs artistes ou genres par morceau, années mal
+  écrites, `ALBUM ARTIST`. Feuilles .cue : casse du nom de fichier, albums de
+  deux disques, pistes de données.
+- **Premier lancement** : titre lisible, accès aux réglages de l'application
+  après deux refus, dossiers inutilisables signalés. Si la bibliothèque ne
+  s'ouvre pas, la raison est affichée avec un bouton « Réessayer ». Un stockage
+  plein ne bloque plus l'analyse.
+- Accessibilité : noms des interrupteurs et des curseurs, égaliseur en
+  décibels ; les fenêtres de choix défilent en paysage.
+- Après une analyse, la file en cours suit les fichiers déplacés. Le script de
+  compilation utilise la version du NDK choisie par le projet.
 
 ### 3.5.0 (code de version 8) — favoris conservés, file fiable, 15 corrections
 

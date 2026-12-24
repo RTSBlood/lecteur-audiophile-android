@@ -255,7 +255,7 @@ impl AaudioDriver {
     }
 
     fn api(&self) -> Result<&'static Api> {
-        api().ok_or_else(|| CoreError::Output("AAudio indisponible sur cet appareil".into()))
+        api().ok_or_else(|| CoreError::Output(crate::i18n::t("aaudio_unavailable").into()))
     }
 
     fn wait_state(&self, api: &Api, from: i32) -> i32 {
@@ -464,7 +464,7 @@ impl AoDriver for AaudioDriver {
 
     fn attach(&mut self, shared: Arc<AoShared>) -> Result<()> {
         if self.ctx.is_null() {
-            return Err(CoreError::Output("flux AAudio non ouvert".into()));
+            return Err(CoreError::Output(crate::i18n::t("output_not_initialized").into()));
         }
         // SAFETY: le flux n'est pas démarré : aucun rappel de données n'est
         // en cours, l'état peut être écrit.
@@ -480,7 +480,7 @@ impl AoDriver for AaudioDriver {
     fn start(&mut self) -> Result<()> {
         let api = self.api()?;
         if self.stream.is_null() {
-            return Err(CoreError::Output("flux AAudio non ouvert".into()));
+            return Err(CoreError::Output(crate::i18n::t("output_not_initialized").into()));
         }
         // SAFETY: flux ouvert.
         let r = unsafe { (api.s_request_start)(self.stream) };

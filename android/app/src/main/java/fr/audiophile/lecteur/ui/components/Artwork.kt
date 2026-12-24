@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import fr.audiophile.lecteur.core.ArtSize
 import fr.audiophile.lecteur.engine.Moteur
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -61,10 +62,14 @@ object CachePochettes {
         return withContext(Dispatchers.IO) {
             limite.withPermit {
                 memoire.get(k) ?: run {
+                    // Une lecture interrompue (défilement rapide) ou en échec
+                    // ne dit rien de la pochette : elle sera redemandée.
                     val octets = try {
                         Moteur.attendre().artwork(cle, taille)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        null
+                        return@withPermit null
                     }
                     val bmp = octets?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap()
                     // Cache vidé pendant la lecture : image peut-être périmée.

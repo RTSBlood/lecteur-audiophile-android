@@ -99,7 +99,10 @@ fn find_case_insensitive(dir: &Path, wanted: &[String]) -> Option<PathBuf> {
     hits.into_iter().next().map(|(_, p)| p)
 }
 
-fn candidates(track: &Path, extra_dir: Option<&Path>, artist: &str, title: &str) -> Vec<PathBuf> {
+/// Fichiers de paroles possibles, du meilleur au moins bon. Le booléen : ce
+/// fichier porte le nom de la chanson (« Artiste - Titre.lrc »), pas celui du
+/// fichier audio.
+fn candidates(track: &Path, extra_dir: Option<&Path>, artist: &str, title: &str) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
     let stem = track
         .file_stem()
@@ -108,24 +111,26 @@ fn candidates(track: &Path, extra_dir: Option<&Path>, artist: &str, title: &str)
     let names = vec![format!("{stem}.lrc"), format!("{stem}.txt")];
     if let Some(dir) = track.parent() {
         if let Some(p) = find_case_insensitive(dir, &names) {
-            out.push(p);
+            out.push((p, false));
         }
         for sub in LYRIC_SUBDIRS {
             let d = dir.join(sub);
             if d.is_dir() {
                 if let Some(p) = find_case_insensitive(&d, &names) {
-                    out.push(p);
+                    out.push((p, false));
                 }
             }
         }
     }
     if let Some(d) = extra_dir {
-        let mut wanted = names.clone();
         if !artist.is_empty() && !title.is_empty() {
-            wanted.insert(0, format!("{} - {}.lrc", artist.to_lowercase(), title.to_lowercase()));
+            let own = format!("{} - {}.lrc", artist.to_lowercase(), title.to_lowercase());
+            if let Some(p) = find_case_insensitive(d, &[own]) {
+                out.push((p, true));
+            }
         }
-        if let Some(p) = find_case_insensitive(d, &wanted) {
-            out.push(p);
+        if let Some(p) = find_case_insensitive(d, &names) {
+            out.push((p, false));
         }
     }
     out
@@ -175,7 +180,7 @@ pub fn has_lyrics_named(track: &Path, names: &HashSet<String>) -> bool {
 /// horodatages), puis texte brut externe.
 pub fn load(track: &Path, lyrics_dir: Option<&Path>, artist: &str, title: &str, start_ms: i64) -> Option<LyricsData> {
     let mut plain_external: Option<LyricsData> = None;
-    for p in candidates(track, lyrics_dir, artist, title) {
+    for (p, own) in candidates(track, lyrics_dir, artist, title) {
         let Ok(bytes) = std::fs::read(&p) else { continue };
         let text = crate::demux::cue::decode_text(&bytes);
         let mut d = parse_lrc(&text);
@@ -184,7 +189,13 @@ pub fn load(track: &Path, lyrics_dir: Option<&Path>, artist: &str, title: &str, 
             &[&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()],
         );
         if d.synced {
-            return Some(shift(d, start_ms));
+            // Les paroles d'une seule chanson partent de son début, celles
+            // d'un album entier du début du fichier.
+            let d = shift(d, if own { 0 } else { start_ms });
+            if d.lines.is_empty() {
+                continue;
+            }
+            return Some(d);
         }
         if plain_external.is_none() && !d.lines.is_empty() {
             plain_external = Some(d);

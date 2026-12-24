@@ -33,7 +33,13 @@ impl Env {
 
     fn scan_roots(&self, roots: &[PathBuf], full: bool) -> CoreResult<ScanSummary> {
         let roots: Vec<String> = roots.iter().map(|r| r.to_string_lossy().into_owned()).collect();
-        self.lib.scan(&roots, full, &AtomicBool::new(false), &|_, _, _| {})
+        self.lib.scan(&roots, full, &AtomicBool::new(false), &|_, _, _| {}).0
+    }
+
+    /// Analyse, et morceaux dont le fichier a changé de place.
+    fn moved(&self) -> Vec<(i64, i64)> {
+        let root = self.dir.join("musique").to_string_lossy().into_owned();
+        self.lib.scan(&[root], false, &AtomicBool::new(false), &|_, _, _| {}).1
     }
 
     fn scan(&self) -> ScanSummary {
@@ -243,7 +249,10 @@ fn playlist_modifiee_pendant_une_absence() {
     assert_eq!(e.list(list), vec!["D", "A", "C"]);
     e.lib.move_in_playlist(list, 0, 2).unwrap();
     assert_eq!(e.list(list), vec!["A", "C", "D"]);
-    e.lib.remove_from_playlist(list, 1).unwrap();
+    // Double appui : le second ne retire pas le morceau suivant.
+    let c = e.find("C").id;
+    e.lib.remove_from_playlist(list, 1, c).unwrap();
+    e.lib.remove_from_playlist(list, 1, c).unwrap();
     assert_eq!(e.list(list), vec!["A", "D"]);
     std::fs::rename(&away, e.m("B.flac")).unwrap();
     assert_eq!(e.scan().added, 1);
@@ -319,7 +328,7 @@ fn analyse_interrompue_ne_masque_rien() {
     std::fs::remove_file(e.m("a.flac")).unwrap();
     let cancelled = AtomicBool::new(true);
     let root = e.dir.join("musique").to_string_lossy().into_owned();
-    let r = e.lib.scan(&[root], true, &cancelled, &|_, _, _| {}).unwrap();
+    let r = e.lib.scan(&[root], true, &cancelled, &|_, _, _| {}).0.unwrap();
     assert!(cancelled.load(Ordering::Relaxed));
     assert_eq!((r.removed, r.total), (0, 2));
 }
@@ -338,7 +347,7 @@ fn fichiers_illisibles_par_lofty_gardes_par_ffmpeg() {
     assert_eq!((r.added, r.errors, r.total), (12, 0, 12));
     assert_eq!(e.find("atmos").channels, 12);
     // Pochette et paroles passent par le même lecteur d'étiquettes.
-    let t = e.find("abime");
+    let t = e.find("x");
     assert!(e.lib.artwork(&t.art_key, ArtSize::Miniature).unwrap().is_none());
     assert!(crate::lyrics::load(Path::new(&t.path), None, "", "", 0).is_none());
 }
@@ -501,4 +510,251 @@ fn une_seule_ligne_pour_les_inconnus() {
     assert_eq!(shown(e.lib.artist_detail("Zoé").unwrap().tracks), vec!["vrai"]);
     let blank = genres.iter().find(|g| g.name != "Jazz").unwrap();
     assert_eq!(shown(e.lib.genre_tracks(&blank.name).unwrap()), vec!["en", "fr", "vide"]);
+}
+
+#[test]
+fn disposition_des_canaux_dans_la_langue_actuelle() {
+    let stereo: Vec<&str> = crate::i18n::all("ch_stereo").collect();
+    for stored in &stereo {
+        assert!(stereo.contains(&labels::layout_label(stored, 2).as_str()));
+    }
+    assert_eq!(labels::layout_label("Estéreo", 2), labels::layout_label("Stéréo", 2));
+    assert_eq!(labels::layout_label("9 canaux", 9), labels::layout_label("9 channels", 9));
+    assert_eq!(labels::layout_label("5.1", 6), "5.1");
+}
+
+// ---------------------------------------------------------------- fichiers déplacés, stockage plein
+
+#[test]
+fn file_en_cours_prevenue_des_deplacements() {
+    let e = Env::new();
+    song(&e.m("un.flac"), "Un", 60);
+    song(&e.m("deux.flac"), "Deux", 61);
+    e.scan();
+    let id = e.find("Un").id;
+    assert!(e.moved().is_empty());
+    std::fs::create_dir_all(e.m("Album")).unwrap();
+    std::fs::rename(e.m("un.flac"), e.m("Album/un.flac")).unwrap();
+    assert_eq!(e.moved(), vec![(id, id)]);
+    assert!(e.lib.play_items(&[id]).unwrap()[0].path.contains("Album"));
+}
+
+#[test]
+fn stockage_plein_ne_bloque_pas_l_analyse() {
+    let e = Env::new();
+    for i in 0..1200 {
+        song(&e.m(&format!("{i}.flac")), &format!("Titre {i}"), 60 + i);
+    }
+    {
+        let c = e.lib.db.write.lock();
+        let pages: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        let _: i64 = c.query_row(&format!("PRAGMA max_page_count = {}", pages + 5), [], |r| r.get(0)).unwrap();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = e.dir.join("musique");
+    std::thread::spawn(move || {
+        let _ = tx.send(e.scan_roots(&[root], false).is_err());
+    });
+    // L'erreur est rendue, au lieu d'attendre indéfiniment.
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
+}
+
+#[test]
+fn dossiers_imbriques() {
+    let e = Env::new();
+    for i in 0..3 {
+        song(&e.m(&format!("Rock/{i}.flac")), &format!("T{i}"), 60 + i);
+    }
+    let roots = [e.dir.join("musique"), e.m("Rock")];
+    let r = e.scan_roots(&roots, false).unwrap();
+    assert_eq!((r.added, r.total), (3, 3));
+    std::fs::remove_file(e.m("Rock/0.flac")).unwrap();
+    let r = e.scan_roots(&roots, false).unwrap();
+    assert_eq!((r.removed, r.total, r.unavailable.len()), (1, 2, 0));
+}
+
+// ---------------------------------------------------------------- recherche, étiquettes
+
+#[test]
+fn recherche_dans_toutes_les_ecritures() {
+    let e = Env::new();
+    let titles = [
+        "사랑", "ドラゴン", "がらくた", "Цой жив", "Ёлка", "हिन्दी", "ที่รัก", "Émilie", "Björk", "Đà Nẵng", "日本", "Straße",
+        "Ελλάδα", "שלום", "AC/DC", "Sigur Rós", "Łódź", "don't", "P!nk", "R.E.M.",
+    ];
+    for (i, t) in titles.iter().enumerate() {
+        song(&e.m(&format!("{i}.flac")), t, 60 + i as u64);
+    }
+    e.scan();
+    let found = |q: &str| -> Vec<String> { e.lib.search(q, 50).unwrap().tracks.into_iter().map(|t| t.title).collect() };
+    for t in titles {
+        assert!(found(t).contains(&t.to_string()), "{t}");
+    }
+    // Sans accents, sans majuscules, début de mot, plusieurs mots.
+    for (q, t) in [("emilie", "Émilie"), ("BJOR", "Björk"), ("rós sig", "Sigur Rós"), ("ac dc", "AC/DC")] {
+        assert!(found(q).contains(&t.to_string()), "{q}");
+    }
+    for q in ["\"", "*", "a\"b", "NEAR(", "AND", "title:x", "-", "^", "(", "a* OR b", "\0", "🎵", "   ", "{a b}"] {
+        assert!(e.lib.search(q, 50).is_ok(), "{q:?}");
+    }
+}
+
+fn id3(version: u8, frames: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (id, data) in frames {
+        body.extend_from_slice(id.as_bytes());
+        body.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(data);
+    }
+    let mut out = b"ID3".to_vec();
+    out.extend_from_slice(&[version, 0, 0, 0, 0, (body.len() >> 7) as u8, (body.len() & 0x7f) as u8]);
+    out.extend(body);
+    for _ in 0..20 {
+        out.extend_from_slice(&[0xFF, 0xFB, 0x90, 0]);
+        out.extend_from_slice(&[0; 413]);
+    }
+    out
+}
+
+#[test]
+fn plusieurs_artistes_et_genres() {
+    let e = Env::new();
+    let duo = [
+        ("TITLE", "Duo"), ("ARTIST", "Daft Punk"), ("ARTIST", "Pharrell"), ("ALBUM", "RAM"), ("GENRE", "House"), ("GENRE", "Disco"),
+    ];
+    flac(&e.m("1.flac"), &duo, None, 60);
+    flac(&e.m("2.flac"), &[("TITLE", "Solo"), ("ARTIST", "Daft Punk"), ("ALBUM", "RAM")], None, 61);
+    flac(&e.m("3.flac"), &[("TITLE", "Espace"), ("Album Artist", "Collectif"), ("DATE", "03/05/2019")], None, 62);
+    let v24 = id3(4, &[("TIT2", b"\x03Quatre"), ("TPE1", b"\x03Un\0Deux"), ("TDRC", b"\x032013-05-17")]);
+    std::fs::write(e.m("4.mp3"), v24).unwrap();
+    e.scan();
+    let t = e.find("Duo");
+    assert_eq!((t.artist.as_str(), t.genre.as_str()), ("Daft Punk, Pharrell", "House, Disco"));
+    // L'album n'est pas coupé en deux pour autant.
+    assert_eq!(t.album_artist, "Daft Punk");
+    assert_eq!(t.album_key, e.find("Solo").album_key);
+    let t = e.find("Espace");
+    assert_eq!((t.album_artist.as_str(), t.year), ("Collectif", 2019));
+    assert_eq!((e.find("Quatre").artist.as_str(), e.find("Quatre").year), ("Un, Deux", 2013));
+}
+
+#[test]
+fn date_mal_ecrite_ne_fait_pas_perdre_l_etiquette() {
+    let e = Env::new();
+    for (i, (year, expected)) in [("1999/2000", 1999), ("03/05", 0), ("", 0)].into_iter().enumerate() {
+        let title = format!("\0Titre {i}");
+        let tyer = format!("\0{year}");
+        let tag = id3(3, &[("TIT2", title.as_bytes()), ("TPE1", b"\0Zoe"), ("TYER", tyer.as_bytes()), ("USLT", b"\0eng\0paroles")]);
+        std::fs::write(e.m(&format!("{i}.mp3")), tag).unwrap();
+        e.scan();
+        let t = e.find(&format!("Titre {i}"));
+        assert_eq!((t.artist.as_str(), t.year, t.has_lyrics), ("Zoe", expected, true), "{year:?}");
+        assert!(crate::lyrics::load(Path::new(&t.path), None, "", "", 0).is_some());
+    }
+}
+
+#[test]
+fn ordre_par_album_et_barre_alphabetique() {
+    let e = Env::new();
+    flac(&e.m("Zebre/x.flac"), &[("TITLE", "x")], None, 60);
+    flac(&e.m("Mangue/y.flac"), &[("TITLE", "y")], None, 61);
+    flac(&e.m("1.flac"), &[("TITLE", "a"), ("ALBUM", "Abba")], None, 62);
+    flac(&e.m("2.flac"), &[("TITLE", "n"), ("ALBUM", "Nina")], None, 63);
+    e.scan();
+    let v = e.lib.all_tracks(TrackSort::Album).unwrap();
+    assert_eq!(v.iter().map(|t| t.letter.as_str()).collect::<Vec<_>>(), vec!["A", "M", "N", "Z"]);
+}
+
+// ---------------------------------------------------------------- feuilles CUE : petits défauts
+
+#[test]
+fn feuille_casse_differente_disques_et_fichier_court() {
+    let e = Env::new();
+    for d in 1..=2 {
+        song(&e.m(&format!("CD{d}/Album.flac")), "x", 600);
+        let sheet = format!("REM DISCNUMBER {d}\nPERFORMER \"P\"\nTITLE \"Double\"\nFILE \"ALBUM.FLAC\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"D{d}P1\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"D{d}P2\"\n    INDEX 01 05:00:00\n");
+        std::fs::write(e.m(&format!("CD{d}/Album.cue")), sheet).unwrap();
+    }
+    song(&e.m("court/c.flac"), "x", 60);
+    let short = "FILE \"c.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"C1\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"C2\"\n    INDEX 01 05:00:00\n";
+    std::fs::write(e.m("court/c.cue"), short).unwrap();
+    assert_eq!(e.scan().added, 6);
+    let album: Vec<String> = e.lib.album_tracks(&e.find("D1P1").album_key).unwrap().into_iter().map(|t| t.title).collect();
+    assert_eq!(album, vec!["D1P1", "D1P2", "D2P1", "D2P2"]);
+    assert_eq!(e.find("C2").duration_ms, 0);
+    assert_eq!(e.scan().updated, 0);
+}
+
+#[test]
+fn playlist_exportee_puis_importee() {
+    let e = Env::new();
+    song(&e.m("album.flac"), "x", 600);
+    let sheet = "PERFORMER \"P\"\nFILE \"album.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Un\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Deux\"\n    INDEX 01 05:00:00\n";
+    std::fs::write(e.m("album.cue"), sheet).unwrap();
+    song(&e.m("Autre/01.flac"), "Trois", 200);
+    e.scan();
+    let list = e.cherish(&["Deux", "Trois", "Un"]);
+    let file = e.dir.join("export.m3u8").to_string_lossy().into_owned();
+    e.lib.export_m3u(list, &file).unwrap();
+    let r = e.lib.import_m3u(&file, Some("proposé".into())).unwrap();
+    assert_eq!((r.name.as_str(), r.found, r.total), ("Ma liste", 3, 3));
+    assert_eq!(e.list(r.id.unwrap()), vec!["Deux", "Trois", "Un"]);
+    // Rien de reconnu : pas de playlist vide.
+    std::fs::write(&file, "inconnu.mp3\n").unwrap();
+    let r = e.lib.import_m3u(&file, Some("vide".into())).unwrap();
+    assert_eq!((r.id, r.found, r.total), (None, 0, 1));
+    assert_eq!(e.lib.playlists().unwrap().len(), 2);
+}
+
+// ---------------------------------------------------------------- paroles
+
+#[test]
+fn paroles_d_une_piste_de_feuille() {
+    let e = Env::new();
+    song(&e.m("album.flac"), "x", 1200);
+    let own = e.dir.join("paroles");
+    std::fs::create_dir_all(&own).unwrap();
+    let load = |start_ms: i64| {
+        let d = crate::lyrics::load(&e.m("album.flac"), Some(&own), "Artiste", "Deux", start_ms).unwrap();
+        d.lines.iter().map(|l| (l.start_ms, l.text.clone())).collect::<Vec<_>>()
+    };
+    // Paroles de l'album entier : seulement le passage de la piste.
+    std::fs::write(own.join("album.lrc"), "[00:10.00]Un\n[10:20.00]Deux\n").unwrap();
+    assert_eq!(load(600_000).last().unwrap(), &(20_000, "Deux".to_string()));
+    // Paroles de cette chanson : telles quelles.
+    std::fs::write(own.join("Artiste - Deux.lrc"), "[00:01.00]Début\n[00:20.00]Suite\n").unwrap();
+    assert_eq!(load(600_000), vec![(1_000, "Début".to_string()), (20_000, "Suite".to_string())]);
+}
+
+#[test]
+fn paroles_integrees_selon_le_champ_et_l_extension() {
+    let e = Env::new();
+    flac(&e.m("a.flac"), &[("TITLE", "champ"), ("UNSYNCEDLYRICS", "Bonjour")], None, 60);
+    // Contenu reconnu quelle que soit l'extension (.oga, .mpga, .bwf…).
+    flac(&e.m("b.oga"), &[("TITLE", "extension"), ("LYRICS", "Bonjour")], Some(&jpeg(300, 50)), 61);
+    e.scan();
+    for title in ["champ", "extension"] {
+        let t = e.find(title);
+        assert!(t.has_lyrics, "{title}");
+        let d = crate::lyrics::load(Path::new(&t.path), None, "", "", 0).expect(title);
+        assert_eq!(d.lines[0].text, "Bonjour");
+    }
+    assert!(e.lib.artwork(&e.find("extension").art_key, ArtSize::Miniature).unwrap().is_some());
+}
+
+#[test]
+fn pochette_d_un_fichier_ouvert_hors_bibliotheque() {
+    let e = Env::new();
+    song(&e.m("a.flac"), "T", 60);
+    let path = e.m("a.flac").to_string_lossy().into_owned();
+    let art = artwork::ExternalArt::new(&path, Some(jpeg(1200, 80)));
+    assert!(art.get(ArtSize::Grande).unwrap().len() > art.get(ArtSize::Miniature).unwrap().len());
+    assert!(art.palette().is_some());
+    // Sans image intégrée : celle du dossier, sinon aucune.
+    assert!(artwork::ExternalArt::new(&path, None).get(ArtSize::Grande).is_none());
+    std::fs::write(e.m("cover.jpg"), jpeg(300, 10)).unwrap();
+    assert!(artwork::ExternalArt::new(&path, None).get(ArtSize::Grande).is_some());
+    // Rien n'est écrit sur disque.
+    assert_eq!(e.lib.art.disk_usage(), 0);
 }

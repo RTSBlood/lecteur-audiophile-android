@@ -77,7 +77,14 @@ fun EcranRecherche() {
     var menuGenre by remember { mutableStateOf<GenreInfo?>(null) }
     var menuDossier by remember { mutableStateOf<FolderEntry?>(null) }
 
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // À l'ouverture seulement : au retour d'un album, le clavier masquerait les résultats.
+    var clavierOuvert by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!clavierOuvert) {
+            clavierOuvert = true
+            focus.requestFocus()
+        }
+    }
     LaunchedEffect(requete) {
         if (requete.isBlank()) {
             resultats = null

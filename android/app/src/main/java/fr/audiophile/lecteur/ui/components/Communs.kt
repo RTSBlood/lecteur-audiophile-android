@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,21 +29,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.audiophile.lecteur.core.AudioBadge
 import fr.audiophile.lecteur.core.TrackInfo
+import fr.audiophile.lecteur.engine.EtatAnalyse
+import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.theme.CouleursBadges
+import kotlinx.coroutines.delay
 
 fun couleurBadge(b: AudioBadge): Color = when (b) {
     AudioBadge.HI_RES_LOSSLESS -> CouleursBadges.HiRes
@@ -136,6 +145,42 @@ fun EtatVide(
             Spacer(Modifier.height(20.dp))
             FilledTonalButton(onClick = onAction) { Text(action) }
         }
+    }
+}
+
+/**
+ * Attente d'une liste : rien d'abord (le plus souvent quelques centièmes de
+ * seconde), puis une roue si elle tarde.
+ */
+@Composable
+fun Chargement(modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        visible = true
+    }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (visible) CircularProgressIndicator()
+    }
+}
+
+/**
+ * Liste de la bibliothèque sans aucun élément. Pendant la première analyse, les
+ * morceaux ne sont affichés qu'à la fin : le dire plutôt que « Aucun morceau ».
+ */
+@Composable
+fun BibliothequeVide(
+    icone: ImageVector,
+    titre: String,
+    texte: String,
+    action: String? = null,
+    onAction: () -> Unit = {},
+) {
+    val analyse by Moteur.analyse.collectAsState()
+    if (analyse is EtatAnalyse.EnCours) {
+        EtatVide(icone, tr(R.string.library_scanning), tr(R.string.library_scanning_text))
+    } else {
+        EtatVide(icone, titre, texte, action = action, onAction = onAction)
     }
 }
 
@@ -224,9 +269,14 @@ fun LigneMorceau(
     }
 }
 
+/** Largeur de la barre alphabétique, à réserver à droite de la liste. */
+val LARGEUR_ALPHABET = 28.dp
+
 /**
  * Barre alphabétique de défilement rapide : glisser ou toucher une lettre
- * fait défiler la liste jusqu'à la première entrée correspondante.
+ * fait défiler la liste jusqu'à la première entrée correspondante. Si la
+ * hauteur ne suffit pas (paysage), une lettre sur deux ou trois est écrite ;
+ * toutes restent accessibles au toucher.
  */
 @Composable
 fun BarreAlphabetique(
@@ -236,37 +286,37 @@ fun BarreAlphabetique(
 ) {
     if (lettres.isEmpty()) return
     var active by remember { mutableStateOf<String?>(null) }
-    var hauteur by remember { mutableStateOf(1f) }
-    fun choisir(y: Float) {
-        val i = ((y / hauteur) * lettres.size).toInt().coerceIn(0, lettres.lastIndex)
-        val l = lettres[i]
+    val choisir by rememberUpdatedState(onLettre)
+    // Hauteur relue à chaque toucher : elle change avec le mini-lecteur.
+    fun lettreA(y: Float, hauteur: Int): String =
+        lettres[((y / hauteur.coerceAtLeast(1)) * lettres.size).toInt().coerceIn(0, lettres.lastIndex)]
+    fun glisser(l: String) {
         if (l != active) {
             active = l
-            onLettre(l)
+            choisir(l)
         }
     }
-    Box(modifier.fillMaxHeight().semantics { contentDescription = tr(R.string.fast_scroll) }) {
+    BoxWithConstraints(modifier.fillMaxHeight().semantics { contentDescription = tr(R.string.fast_scroll) }) {
+        val place = ((maxHeight - 16.dp) / with(LocalDensity.current) { 15.sp.toDp() }).toInt().coerceAtLeast(1)
+        val pas = (lettres.size + place - 1) / place
         Column(
             Modifier
                 .fillMaxHeight()
-                .widthIn(min = 28.dp)
+                .widthIn(min = LARGEUR_ALPHABET)
                 .padding(vertical = 8.dp)
+                // Toucher deux fois la même lettre y ramène deux fois.
+                .pointerInput(lettres) { detectTapGestures { choisir(lettreA(it.y, size.height)) } }
                 .pointerInput(lettres) {
-                    hauteur = size.height.toFloat().coerceAtLeast(1f)
-                    detectTapGestures { choisir(it.y) }
-                }
-                .pointerInput(lettres) {
-                    hauteur = size.height.toFloat().coerceAtLeast(1f)
                     detectDragGestures(
-                        onDragStart = { choisir(it.y) },
+                        onDragStart = { glisser(lettreA(it.y, size.height)) },
                         onDragEnd = { active = null },
                         onDragCancel = { active = null },
-                    ) { change, _ -> choisir(change.position.y) }
+                    ) { change, _ -> glisser(lettreA(change.position.y, size.height)) }
                 },
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            lettres.forEach { l ->
+            lettres.filterIndexed { i, _ -> i % pas == 0 }.forEach { l ->
                 Text(
                     l,
                     fontSize = 10.sp,

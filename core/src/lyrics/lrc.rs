@@ -6,6 +6,8 @@ use super::{LyricLine, LyricWord, LyricsData};
 
 /// « mm:ss.xx », « mm:ss.xxx », « mm:ss:xx », « mm:ss », « h:mm:ss.xx » → ms.
 pub fn parse_time(s: &str) -> Option<i64> {
+    // Caractères invisibles laissés par certains éditeurs.
+    let s: String = s.chars().filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')).collect();
     let s = s.trim();
     let parts: Vec<&str> = s.split(':').collect();
     let (h, m, sec_part) = match parts.len() {
@@ -29,14 +31,29 @@ pub fn parse_time(s: &str) -> Option<i64> {
     if sec >= 60 {
         return None;
     }
-    let frac_ms = match frac.len() {
-        0 => 0,
-        1 => frac.parse::<i64>().ok()? * 100,
-        2 => frac.parse::<i64>().ok()? * 10,
-        _ => frac[..3].parse::<i64>().ok()?,
+    // Chiffres seulement : un caractère de trop (« 34… ») est ignoré.
+    let digits: String = frac.chars().take_while(|c| c.is_ascii_digit()).take(3).collect();
+    let frac_ms = match digits.len() {
+        0 if frac.trim().is_empty() => 0,
+        0 => return None,
+        1 => digits.parse::<i64>().ok()? * 100,
+        2 => digits.parse::<i64>().ok()? * 10,
+        _ => digits.parse::<i64>().ok()?,
     };
-    Some(((h * 60 + m) * 60 + sec) * 1000 + frac_ms)
+    h.checked_mul(60)?
+        .checked_add(m)?
+        .checked_mul(60)?
+        .checked_add(sec)?
+        .checked_mul(1000)?
+        .checked_add(frac_ms)
 }
+
+/// Balises LRC : toute autre mention entre crochets (« [Couplet 1 : Nom] »)
+/// est du texte.
+const TAGS: &[&str] = &[
+    "ti", "ar", "al", "au", "by", "offset", "length", "re", "ve", "tool", "la", "id", "lr", "#", "hash", "sign", "total", "qq",
+    "language", "encoding",
+];
 
 struct RawLine {
     time: i64,
@@ -127,10 +144,13 @@ pub fn parse_lrc(text: &str) -> LyricsData {
             let inner = &stripped[..end];
             if let Some(t) = parse_time(inner) {
                 times.push(t);
-            } else if let Some((k, v)) = inner.split_once(':') {
+            } else if let Some((k, v)) = inner
+                .split_once(':')
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim()))
+                .filter(|(k, _)| TAGS.contains(&k.as_str()))
+            {
                 is_tag = true;
-                let v = v.trim();
-                match k.trim().to_ascii_lowercase().as_str() {
+                match k.as_str() {
                     "offset" => offset = v.trim_start_matches('+').parse().unwrap_or(0),
                     "ti" if !v.is_empty() => title = Some(v.to_string()),
                     "ar" if !v.is_empty() => artist = Some(v.to_string()),
@@ -243,6 +263,22 @@ mod tests {
         assert_eq!(parse_time("01:02"), Some(62_000));
         assert_eq!(parse_time("01:02:50"), Some(62_500));
         assert_eq!(parse_time("ti"), None);
+        // Caractères invisibles ou superflus : ignorés, jamais de panique.
+        assert_eq!(parse_time("00:12.34…"), Some(12_340));
+        assert_eq!(parse_time("\u{200b}00:12.34\u{200b}"), Some(12_340));
+        assert_eq!(parse_time("00:05.12é"), Some(5_120));
+        assert_eq!(parse_time("00:05.é"), None);
+        assert_eq!(parse_time("99999999999999999:00.00"), None);
+    }
+
+    #[test]
+    fn mentions_entre_crochets_gardees() {
+        let d = parse_lrc("[ar:Nom]\n[Verse 1: Eminem]\nLigne A\n[Chorus]\nLigne B\n");
+        let lines: Vec<&str> = d.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(lines, vec!["[Verse 1: Eminem]", "Ligne A", "[Chorus]", "Ligne B"]);
+        assert_eq!(d.artist.as_deref(), Some("Nom"));
+        let d = parse_lrc("[00:01.00][Refrain: tous] La la\n");
+        assert_eq!(d.lines[0].text, "[Refrain: tous] La la");
     }
 
     #[test]

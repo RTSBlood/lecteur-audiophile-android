@@ -61,6 +61,7 @@ import fr.audiophile.lecteur.core.SmartPlaylist
 import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.ActionMenu
+import fr.audiophile.lecteur.ui.components.Chargement
 import fr.audiophile.lecteur.ui.components.DialogueNom
 import fr.audiophile.lecteur.ui.components.DialoguesPlaylists
 import fr.audiophile.lecteur.ui.components.LocalNav
@@ -80,6 +81,7 @@ import fr.audiophile.lecteur.ui.components.rememberGestionPlaylists
 import fr.audiophile.lecteur.ui.components.rememberRetour
 import fr.audiophile.lecteur.ui.Domaines
 import fr.audiophile.lecteur.ui.donnees
+import fr.audiophile.lecteur.ui.nomDuDocument
 import java.io.File
 
 /** Copie un document choisi via le sélecteur système dans le cache. */
@@ -97,7 +99,8 @@ fun OngletPlaylists() {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val haptique = LocalHapticFeedback.current
-    val listes = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
+    val chargees = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
+    val listes = chargees.orEmpty()
     val gestion = rememberGestionPlaylists()
     var creer by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<PlaylistInfo?>(null) }
@@ -105,14 +108,23 @@ fun OngletPlaylists() {
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val nomFichier = uri.lastPathSegment?.substringAfterLast('/') ?: "liste.m3u8"
-        val f = copierVersCache(ctx, uri, "import-" + nomFichier.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-        if (f == null) {
-            Moteur.signalerErreur(tr(R.string.cannot_read_playlist))
-        } else {
-            val nom = nomFichier.substringBeforeLast('.')
-            Moteur.lancer {
-                importPlaylist(f.absolutePath, nom)
+        Moteur.lancer {
+            // Le vrai nom du fichier : son adresse peut n'être qu'un numéro.
+            val nom = nomDuDocument(ctx, uri)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            val f = copierVersCache(ctx, uri, "import-playlist.m3u8")
+            if (f == null) {
+                Moteur.signalerErreur(tr(R.string.cannot_read_playlist))
+                return@lancer
+            }
+            try {
+                val r = importPlaylist(f.absolutePath, nom)
+                val trouves = r.found.toInt()
+                val total = r.total.toInt()
+                Moteur.informer(
+                    if (r.id == null) tr(R.string.import_none)
+                    else tr(R.string.import_result, r.name, trouves, trn(R.plurals.n_tracks, total)),
+                )
+            } finally {
                 f.delete()
             }
         }
@@ -146,7 +158,7 @@ fun OngletPlaylists() {
                     }) { Icon(Icons.Rounded.FileDownload, tr(R.string.import_m3u)) }
                 }
             }
-            if (listes.isEmpty()) {
+            if (chargees?.isEmpty() == true) {
                 item {
                     Text(
                         tr(R.string.no_playlists),
@@ -193,7 +205,7 @@ fun OngletPlaylists() {
     if (creer) {
         DialogueNom(tr(R.string.new_playlist), "", tr(R.string.create)) { nom ->
             creer = false
-            if (nom != null) Moteur.lancer { createPlaylist(nom) }
+            if (nom != null) Moteur.modifier { createPlaylist(nom) }
         }
     }
     menu?.let { p -> MenuPlaylist(p, gestion) { menu = null } }
@@ -205,8 +217,9 @@ fun OngletPlaylists() {
 fun EcranPlaylist(id: Long) {
     val retour = rememberRetour()
     val listes = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
-    val info = listes.firstOrNull { it.id == id }
-    val morceaux = donnees(emptyList<TrackInfo>(), Domaines.PLAYLISTS, id) { playlistTracks(id) }
+    val info = listes?.firstOrNull { it.id == id }
+    val charges = donnees(emptyList<TrackInfo>(), Domaines.PLAYLISTS, id) { playlistTracks(id) }
+    val morceaux = charges.orEmpty()
     val gestion = rememberGestionPlaylists()
     var menu by remember { mutableStateOf(false) }
     var edition by remember { mutableStateOf(false) }
@@ -222,7 +235,9 @@ fun EcranPlaylist(id: Long) {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, tr(R.string.more_options)) }
             }
         }
-        if (edition) {
+        if (charges == null) {
+            Chargement()
+        } else if (edition) {
             EditionPlaylist(id, morceaux)
         } else if (morceaux.isEmpty()) {
             fr.audiophile.lecteur.ui.components.EtatVide(
@@ -244,9 +259,9 @@ fun EcranPlaylist(id: Long) {
                     }
                     item { BoutonsLecture(morceaux) }
                 },
-                menuExtra = { _, index, fermer ->
+                menuExtra = { t, index, fermer ->
                     ActionMenu(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_this_playlist)) {
-                        Moteur.lancer { removeFromPlaylist(id, index.toUInt()) }
+                        Moteur.modifier { removeFromPlaylist(id, index.toUInt(), t.id) }
                         fermer()
                     }
                 },
@@ -266,7 +281,7 @@ fun EcranPlaylist(id: Long) {
 private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
     val liste = rememberLazyListState()
     val reorg = rememberEtatReorganisation(liste, morceaux.size, morceaux) { de, vers ->
-        Moteur.lancer { moveInPlaylist(id, de.toUInt(), vers.toUInt()) }
+        Moteur.modifier { moveInPlaylist(id, de.toUInt(), vers.toUInt()) }
     }
     LazyColumn(state = liste, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         items(morceaux.size, contentType = { "edition" }) { i ->
@@ -285,13 +300,13 @@ private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
                         customActions = buildList {
                             if (src > 0) {
                                 add(CustomAccessibilityAction(tr(R.string.move_up)) {
-                                    Moteur.lancer { moveInPlaylist(id, src.toUInt(), (src - 1).toUInt()) }
+                                    Moteur.modifier { moveInPlaylist(id, src.toUInt(), (src - 1).toUInt()) }
                                     true
                                 })
                             }
                             if (src < morceaux.lastIndex) {
                                 add(CustomAccessibilityAction(tr(R.string.move_down)) {
-                                    Moteur.lancer { moveInPlaylist(id, src.toUInt(), (src + 1).toUInt()) }
+                                    Moteur.modifier { moveInPlaylist(id, src.toUInt(), (src + 1).toUInt()) }
                                     true
                                 })
                             }
@@ -312,7 +327,7 @@ private fun EditionPlaylist(id: Long, morceaux: List<TrackInfo>) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { Moteur.lancer { removeFromPlaylist(id, src.toUInt()) } }) {
+                IconButton(onClick = { Moteur.modifier { removeFromPlaylist(id, src.toUInt(), t.id) } }) {
                     Icon(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_playlist))
                 }
                 Box(

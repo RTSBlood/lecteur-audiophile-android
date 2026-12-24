@@ -3,6 +3,7 @@
 <resources>
     <string name="about">À propos</string>
     <string name="about_text">Lecteur Audiophile %1$s (version %2$s)\nMoteur de lecture en Rust inspiré de mpv, décodage FFmpeg et MediaCodec, sortie AAudio.\nComposants sous licence LGPL 2.1 ou ultérieure (mpv, FFmpeg).</string>
+    <string name="access_denied_text">Après deux refus, Android n\'affiche plus la demande. Autorisez l\'accès à la musique et à l\'audio dans les réglages de l\'application.</string>
     <string name="access_granted">✓ Accès accordé</string>
     <string name="active">Actif</string>
     <string name="add_favorite">Ajouter aux favoris</string>
@@ -116,6 +117,7 @@
     <string name="fixed_48">48 kHz fixe</string>
     <string name="fixed_88">88,2 kHz fixe</string>
     <string name="fixed_96">96 kHz fixe</string>
+    <string name="folder_unusable">Ce dossier ne peut pas être utilisé : choisissez un dossier de la mémoire interne ou de la carte SD.</string>
     <string name="fps">Images par seconde</string>
     <string name="fps_default">Fréquence par défaut du téléphone%1$s : défilement fluide, consommation plus élevée</string>
     <string name="fps_explain">L\'application ne produit que %1$s par seconde et demande %2$s Hz à l\'écran (fréquences annoncées par le téléphone : %3$s Hz). Le système garde le dernier mot : une dalle LTPO descend seule jusqu\'à 1 Hz entre deux images, et HyperOS peut la relever brièvement à chaque nouvelle image.</string>
@@ -139,6 +141,8 @@
     <string name="hw_dolby_none">Aucun décodeur matériel détecté : décodage logiciel</string>
     <string name="immersive_dolby">Son immersif et Dolby</string>
     <string name="import_m3u">Importer une playlist M3U</string>
+    <string name="import_none">Aucun morceau de cette playlist n\'a été trouvé dans la bibliothèque.</string>
+    <string name="import_result">« %1$s » importée : %2$s sur %3$s</string>
     <string name="info_bitrate">Débit</string>
     <string name="info_channels">Canaux</string>
     <string name="info_container">Conteneur</string>
@@ -157,6 +161,8 @@
     <string name="library">Bibliothèque</string>
     <string name="library_empty">Votre bibliothèque est vide</string>
     <string name="library_empty_text">Ajoutez des dossiers de musique dans les réglages, puis lancez l\'analyse.</string>
+    <string name="library_scanning">Analyse en cours…</string>
+    <string name="library_scanning_text">Vos morceaux apparaîtront à la fin de l\'analyse.</string>
     <string name="limit_fps">Limiter la fréquence d\'image</string>
     <string name="limiter">Limiteur anti-saturation</string>
     <string name="limiter_desc">N\'agit que si l\'égaliseur ou le gain dépassent 0 dBFS</string>
@@ -219,6 +225,7 @@
     <string name="oled_seek_desc">Toucher ou glisser le long de la barre pour changer de position</string>
     <string name="one_hour">1 heure</string>
     <string name="open_album">Ouvrir l\'album</string>
+    <string name="open_app_settings">Ouvrir les réglages de l\'application</string>
     <string name="open_artist">Ouvrir l\'artiste</string>
     <string name="open_folder">Ouvrir le dossier</string>
     <string name="open_genre">Ouvrir le genre</string>
@@ -280,6 +287,7 @@
     <string name="reset">Réinitialiser</string>
     <string name="resume_playback">Reprendre la lecture</string>
     <string name="resync">Resynchroniser</string>
+    <string name="retry">Réessayer</string>
     <string name="rg_album">Par album</string>
     <string name="rg_auto">Automatique (album si lu dans l\'ordre)</string>
     <string name="rg_clip">Prévention de l\'écrêtage</string>
@@ -326,6 +334,7 @@
     <string name="spatial_disabled">Disponible, désactivé dans les réglages Android</string>
     <string name="spatial_head_tracking">Actif, avec suivi des mouvements de la tête</string>
     <string name="spatial_unsupported">Non pris en charge par cet appareil</string>
+    <string name="start_failed_title">L\'application n\'a pas pu démarrer</string>
     <string name="step_decoding">Décodage</string>
     <string name="step_output">Sortie</string>
     <string name="step_processing">Traitement</string>

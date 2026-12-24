@@ -5,6 +5,7 @@
 //! ReplayGain des données annexes et assure la recherche (seek).
 
 pub mod cue;
+mod fd;
 
 use std::ffi::CStr;
 
@@ -212,6 +213,8 @@ pub struct Chapter {
 
 pub struct Demuxer {
     ctx: *mut sys::AVFormatContext,
+    /// Entrée par descripteur (« Ouvrir avec »), libérée après `ctx`.
+    _input: Option<fd::FdInput>,
     stream_index: i32,
     pub par: CodecPar,
     pub info: StreamInfo,
@@ -252,9 +255,21 @@ impl Demuxer {
         ff::init();
         let cpath = cstring(path)?;
         let mut ctx: *mut sys::AVFormatContext = std::ptr::null_mut();
+        let input = fd::descriptor(path).map(fd::FdInput::open).transpose()?;
         // SAFETY: ouverture libavformat standard ; le contexte est fermé sur
-        // tous les chemins d'erreur.
+        // tous les chemins d'erreur (`avformat_open_input` le libère lui-même
+        // s'il échoue), avant l'entrée par descripteur.
         unsafe {
+            if let Some(i) = &input {
+                ctx = sys::avformat_alloc_context();
+                if ctx.is_null() {
+                    return Err(CoreError::Ffmpeg {
+                        context: "avformat_alloc_context".into(),
+                        message: crate::i18n::t("out_of_memory").into(),
+                    });
+                }
+                (*ctx).pb = i.as_ptr();
+            }
             let r = sys::avformat_open_input(&mut ctx, cpath.as_ptr(), std::ptr::null(), std::ptr::null_mut());
             if r < 0 {
                 return Err(if r == sys::averror(libc::ENOENT) {
@@ -364,6 +379,7 @@ impl Demuxer {
 
             Ok(Demuxer {
                 ctx,
+                _input: input,
                 stream_index: idx,
                 par,
                 info,

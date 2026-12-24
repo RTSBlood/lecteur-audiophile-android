@@ -1,5 +1,7 @@
 package fr.audiophile.lecteur.ui
 
+import fr.audiophile.lecteur.R
+import fr.audiophile.lecteur.tr
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +60,7 @@ import fr.audiophile.lecteur.core.MusicEngine
 import fr.audiophile.lecteur.core.SmartPlaylist
 import fr.audiophile.lecteur.engine.EtatAnalyse
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.ui.components.EtatVide
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.Routes
 import fr.audiophile.lecteur.ui.components.fermer
@@ -84,10 +89,11 @@ fun permissionsAudio(): Array<String> =
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-fun accesMusiqueAccorde(ctx: Context): Boolean {
-    val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-    return ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
-}
+fun permissionMusique(): String =
+    if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+fun accesMusiqueAccorde(ctx: Context): Boolean =
+    ContextCompat.checkSelfPermission(ctx, permissionMusique()) == PackageManager.PERMISSION_GRANTED
 
 /** Parties de la bibliothèque dont dépendent les écrans. */
 object Domaines {
@@ -102,13 +108,17 @@ object Domaines {
  * de la bibliothèque dont elles dépendent (`domaines`) a changé : ajouter un
  * favori ne recharge pas la liste de tous les titres. L'ancienne valeur reste
  * affichée pendant le rechargement (pas de clignotement).
+ *
+ * `null` tant que rien n'est encore chargé : l'écran montre [Chargement] et non
+ * « Aucun morceau », et une liste dessinée seulement une fois remplie retrouve
+ * sa position au retour. `defaut` : valeur en cas d'erreur.
  */
 @Composable
-fun <T> donnees(defaut: T, domaines: Set<LibraryDomain>, vararg cles: Any?, bloc: MusicEngine.() -> T): T {
+fun <T> donnees(defaut: T, domaines: Set<LibraryDomain>, vararg cles: Any?, bloc: MusicEngine.() -> T): T? {
     val versions by Moteur.versions.collectAsState()
     val cle = domaines.map { versions.de(it) }
     val toutes = arrayOf<Any?>(cle, *cles)
-    val v by produceState(defaut, *toutes) {
+    val v by produceState<T?>(null, *toutes) {
         value = Moteur.lire(defaut, bloc)
     }
     return v
@@ -119,11 +129,26 @@ fun Racine() {
     // Plein écran (réglage) ou mode OLED : barres système masquées partout.
     PleinEcranFenetre()
     val pret by Moteur.pret.collectAsState()
+    val echec by Moteur.echec.collectAsState()
+    val ctx = LocalContext.current
     if (!pret) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        val message = echec
+        if (message == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            // Stockage plein, base abîmée… : dire pourquoi, et permettre de réessayer.
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                EtatVide(
+                    Icons.Rounded.ErrorOutline,
+                    tr(R.string.start_failed_title),
+                    message,
+                    action = tr(R.string.retry),
+                    onAction = { Moteur.init(ctx) },
+                )
+            }
+        }
         return
     }
-    val ctx = LocalContext.current
     var autorise by remember { mutableStateOf(accesMusiqueAccorde(ctx)) }
     val configure by produceState<Boolean?>(null, autorise) {
         value = Moteur.lire(false) { getSetting("bienvenue_terminee") == "1" && libraryFolders().isNotEmpty() }
@@ -131,11 +156,13 @@ fun Racine() {
     var termine by remember { mutableStateOf(false) }
     when {
         configure == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        !autorise || (configure == false && !termine) -> Bienvenue(
-            autorise = autorise,
-            onAutorise = { autorise = accesMusiqueAccorde(ctx) },
-            onTermine = { termine = true },
-        )
+        !autorise || (configure == false && !termine) -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Bienvenue(
+                autorise = autorise,
+                onAutorise = { autorise = accesMusiqueAccorde(ctx) },
+                onTermine = { termine = true },
+            )
+        }
         else -> Principal()
     }
 }

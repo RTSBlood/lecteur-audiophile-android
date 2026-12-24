@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** État de l'analyse de la bibliothèque. */
 sealed class EtatAnalyse {
@@ -83,6 +85,22 @@ object Moteur {
 
     private val _pret = MutableStateFlow(false)
     val pret: StateFlow<Boolean> = _pret
+
+    private val _echec = MutableStateFlow<String?>(null)
+    /** Pourquoi le moteur n'a pas démarré (stockage plein, base abîmée…), sinon `null`. */
+    val echec: StateFlow<String?> = _echec
+    private val demarrage = AtomicBoolean(false)
+
+    /** Commandes de lecture, exécutées une par une, dans l'ordre des gestes. */
+    private val commandes = Channel<suspend MusicEngine.() -> Unit>(Channel.UNLIMITED)
+
+    /**
+     * Modifications enregistrées dans la bibliothèque, dans l'ordre elles aussi.
+     * À part : l'écriture peut attendre la fin d'une étape de l'analyse, et la
+     * pause ne doit pas attendre avec elle.
+     */
+    private val modifications = Channel<suspend MusicEngine.() -> Unit>(Channel.UNLIMITED)
+    private val sessionPrete = MutableStateFlow(false)
 
     private val _etat = MutableStateFlow<PlayerSnapshot?>(null)
     val etat: StateFlow<PlayerSnapshot?> = _etat
@@ -155,10 +173,25 @@ object Moteur {
         }
     }
 
+    init {
+        scope.launch(Dispatchers.IO) {
+            // La file précédente est d'abord restaurée : un fichier demandé au
+            // lancement (« Ouvrir avec ») passe après elle, donc la remplace.
+            sessionPrete.first { it }
+            for (commande in commandes) executer(commande)
+        }
+        scope.launch(Dispatchers.IO) {
+            for (modification in modifications) executer(modification)
+        }
+    }
+
+    /** Démarre le moteur ; peut être rappelée après un échec ([echec]). */
     fun init(context: Context) {
-        if (engine != null) return
+        if (engine != null || !demarrage.compareAndSet(false, true)) return
+        _echec.value = null
         val app = context.applicationContext
         scope.launch(Dispatchers.IO) {
+            var nouveau: MusicEngine? = null
             try {
                 val caps = Capacites.interroger(app)
                 Langue.appliquerAuCoeur()
@@ -167,46 +200,54 @@ object Moteur {
                     cacheDir = app.cacheDir.absolutePath,
                     caps = caps,
                 )
-                engine = MusicEngine(config, PontPlateforme(app), ecouteur)
-                _affichage.value = core.displaySettings()
-                Capacites.surveiller(app) { nouvelles ->
-                    lancer { updateDeviceCaps(nouvelles) }
-                }
+                val e = MusicEngine(config, PontPlateforme(app), ecouteur)
+                nouveau = e
+                _affichage.value = e.displaySettings()
+                engine = e
                 _pret.value = true
-                core.restoreSession(false)
-                _file.value = core.queueState()
-                rafraichirEtat()
+                Capacites.surveiller(app) { nouvelles ->
+                    commander { updateDeviceCaps(nouvelles) }
+                }
+                try {
+                    e.restoreSession(false)
+                } catch (ex: EngineException) {
+                    _erreurs.tryEmit(messageDe(ex))
+                }
+                // Sans session à restaurer, aucun événement n'arrive. S'il en est
+                // déjà arrivé un, il est plus récent : il n'est pas écrasé.
+                _file.compareAndSet(null, e.queueState())
+                _etat.compareAndSet(null, e.snapshot())
                 rechargerFavoris()
             } catch (e: Throwable) {
                 Log.e(TAG, "Initialisation impossible", e)
-                _erreurs.tryEmit(tr(R.string.engine_start_failed, e.message))
+                val message = tr(R.string.engine_start_failed, (e as? EngineException)?.let { messageDe(it) } ?: e.message)
+                if (engine == null) {
+                    nouveau?.close()
+                    _echec.value = message
+                } else {
+                    _erreurs.tryEmit(message)
+                }
+            } finally {
+                // Moteur démarré, même incomplètement : les commandes passent.
+                if (engine != null) sessionPrete.value = true
+                demarrage.set(false)
             }
         }
     }
 
-    /** Relit l'instantané complet (au démarrage ou après une action locale). */
-    fun rafraichirEtat() {
-        val e = engine ?: return
-        val s = e.snapshot()
-        _etat.value = s
-        s.signal?.let { _signal.value = it }
-    }
-
-    private fun rechargerFavoris() {
-        scope.launch(Dispatchers.IO) {
-            val e = engine ?: return@launch
-            try {
-                _favoris.value = e.favoriteIds().toHashSet()
-            } catch (ex: Exception) {
-                Log.w(TAG, "favoris", ex)
-            }
+    /** Après les modifications en attente : une relecture ne défait pas un geste. */
+    private fun rechargerFavoris() = modifier {
+        try {
+            _favoris.value = favoriteIds().toHashSet()
+        } catch (e: EngineException) {
+            Log.w(TAG, "favoris", e)
         }
     }
 
     /** Bascule immédiate de l'affichage d'un favori, confirmée par le moteur. */
     fun basculerFavori(id: Long, favori: Boolean) {
         _favoris.update { if (favori) it + id else it - id }
-        lancer { setFavorite(id, favori) }
+        modifier { setFavorite(id, favori) }
     }
 
     /** Position audible (horloge unique de Rust), 0 si le moteur n'est pas prêt. */
@@ -216,8 +257,40 @@ object Moteur {
         0L
     }
 
-    /** Exécute une commande du moteur hors du thread principal. */
-    fun lancer(bloc: suspend MusicEngine.() -> Unit): Job = scope.launch(Dispatchers.IO) {
+    /**
+     * Envoie une commande de lecture. Elles sont exécutées dans l'ordre des
+     * appels : la dernière demandée est toujours celle qui l'emporte.
+     */
+    fun commander(bloc: suspend MusicEngine.() -> Unit) {
+        commandes.trySend(bloc)
+    }
+
+    /**
+     * Enregistre un changement (favori, playlist, réglage, dossiers), dans
+     * l'ordre des appels et sans retarder les commandes de lecture.
+     */
+    fun modifier(bloc: suspend MusicEngine.() -> Unit) {
+        modifications.trySend(bloc)
+    }
+
+    /**
+     * Enregistre la file et la position. Jamais avant la restauration de la
+     * session précédente, qu'un enregistrement prématuré remettrait au début.
+     */
+    fun sauverSession() {
+        scope.launch(Dispatchers.IO) {
+            sessionPrete.first { it }
+            executer { saveSession() }
+        }
+    }
+
+    /**
+     * Exécute une tâche du moteur hors du thread principal, indépendamment des
+     * autres (analyse, export, pochettes…).
+     */
+    fun lancer(bloc: suspend MusicEngine.() -> Unit): Job = scope.launch(Dispatchers.IO) { executer(bloc) }
+
+    private suspend fun executer(bloc: suspend MusicEngine.() -> Unit) {
         try {
             attendre().bloc()
         } catch (e: EngineException) {
@@ -254,7 +327,7 @@ object Moteur {
         val actuel = _affichage.value ?: return
         val n = f(actuel)
         _affichage.value = n
-        lancer { setDisplaySettings(n) }
+        modifier { setDisplaySettings(n) }
     }
 
     /** Confirmation brève (« sera lu ensuite »…), dans la même barre que les erreurs. */

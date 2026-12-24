@@ -12,6 +12,10 @@ use super::pipeline::PcmTarget;
 
 use Speaker::*;
 
+/// Amplitude au-delà de laquelle un échantillon est tenu pour invalide
+/// (+60 dB au-dessus du maximum normal).
+const MAX_SAMPLE: f32 = 1000.0;
+
 /// Dispositions confiées à Android (spatialiseur ou mixeur) : les masques
 /// canoniques d'Android (`AudioFormat.CHANNEL_OUT_*`), ceux que produisent
 /// ses décodeurs Dolby. Les surround latéraux d'un 5.1 (« 5.1(side) » de
@@ -193,20 +197,24 @@ impl DeviceWriter {
         }
     }
 
+    /// Un échantillon invalide (NaN, infini, valeur absurde d'un fichier
+    /// abîmé) devient du silence : entré dans un filtre, il n'en ressortirait
+    /// jamais.
     pub fn convert(&mut self, block: &PcmBlock, out: &mut Vec<u8>) {
+        let valid = |s: f32| if s.abs() <= MAX_SAMPLE { s } else { 0.0 };
         let ch = block.channels.max(1);
         out.clear();
         out.reserve(block.data.len() * 4);
         match &self.perm {
             None => {
                 for s in &block.data {
-                    out.extend_from_slice(&s.to_le_bytes());
+                    out.extend_from_slice(&valid(*s).to_le_bytes());
                 }
             }
             Some(p) => {
                 for frame in block.data.chunks_exact(ch) {
                     for c in 0..ch {
-                        out.extend_from_slice(&frame[p[c]].to_le_bytes());
+                        out.extend_from_slice(&valid(frame[p[c]]).to_le_bytes());
                     }
                 }
             }
@@ -217,6 +225,26 @@ impl DeviceWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn echantillons_invalides_remplaces_par_du_silence() {
+        let cfg = OutputConfig {
+            format: OutFormat::F32,
+            rate: 48_000,
+            chmap: ChMap::stereo(),
+            content: ContentKind::Pcm,
+            spatialize: false,
+        };
+        let block = PcmBlock {
+            data: vec![0.5, f32::NAN, f32::INFINITY, -1.5, f32::MAX, f32::NEG_INFINITY],
+            channels: 2,
+            rate: 48_000,
+        };
+        let mut out = Vec::new();
+        DeviceWriter::new(&cfg).convert(&block, &mut out);
+        let v: Vec<f32> = out.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        assert_eq!(v, vec![0.5, 0.0, 0.0, -1.5, 0.0, 0.0]);
+    }
 
     #[test]
     fn frequence_native_sans_plafond() {

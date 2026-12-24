@@ -8,7 +8,7 @@ pub mod output;
 pub mod pipeline;
 pub mod queue;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -149,9 +149,18 @@ pub enum Command {
     Next,
     Previous,
     Seek(f64),
-    JumpTo(usize),
-    Remove(usize),
-    Move(usize, usize),
+    /// Les entrées de la file sont désignées par leur identifiant, pas par
+    /// leur rang : un rang lu à l'écran peut être périmé à l'exécution.
+    /// `keep_paused` : en pause, change de morceau sans relancer la lecture.
+    JumpTo {
+        uid: u64,
+        keep_paused: bool,
+    },
+    Remove(u64),
+    Move {
+        uid: u64,
+        to: usize,
+    },
     Clear,
     SetShuffle(bool),
     SetRepeat(RepeatMode),
@@ -164,7 +173,9 @@ pub enum Command {
         end_of_track: bool,
     },
     CancelSleepTimer,
-    UpdateItem(Arc<PlayItem>),
+    /// Morceaux dont le fichier a changé de place : ancien identifiant →
+    /// fiche à jour.
+    UpdateItems(HashMap<i64, Arc<PlayItem>>),
     Shutdown,
 }
 
@@ -372,6 +383,11 @@ impl Player {
             shared,
             thread: Mutex::new(Some(thread)),
         })
+    }
+
+    /// Accès aux commandes depuis un autre thread (fin d'analyse).
+    pub fn sender(&self) -> Sender<Command> {
+        self.tx.clone()
     }
 
     pub fn send(&self, cmd: Command) -> Result<()> {

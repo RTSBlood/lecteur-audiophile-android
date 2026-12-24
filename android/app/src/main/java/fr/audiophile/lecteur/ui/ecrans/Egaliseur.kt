@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import fr.audiophile.lecteur.core.AudioSettings
 import fr.audiophile.lecteur.core.EqBand
@@ -102,7 +103,7 @@ fun EcranEgaliseur() {
     /** `enregistrer` : fin du geste, réglage persistant ; sinon aperçu en direct. */
     fun maj(n: AudioSettings, enregistrer: Boolean = true) {
         s = n
-        if (enregistrer) Moteur.lancer { setAudioSettings(n) } else direct.trySend(n)
+        if (enregistrer) Moteur.modifier { setAudioSettings(n) } else direct.trySend(n)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -154,8 +155,8 @@ fun EcranEgaliseur() {
                         FilterChip(
                             selected = r.eqPreset == nom,
                             onClick = {
-                                Moteur.lancer {
-                                    val bandes = eqPresetBands(nom) ?: return@lancer
+                                Moteur.modifier {
+                                    val bandes = eqPresetBands(nom) ?: return@modifier
                                     val n = r.copy(eqPreset = nom, eqBands = bandes, eqEnabled = true)
                                     s = n
                                     setAudioSettings(n)
@@ -187,8 +188,8 @@ fun EcranEgaliseur() {
             item {
                 Row(Modifier.padding(horizontal = MargeEcran), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = {
-                        Moteur.lancer {
-                            val bandes = eqPresetBands("Plat") ?: return@lancer
+                        Moteur.modifier {
+                            val bandes = eqPresetBands("Plat") ?: return@modifier
                             val n = r.copy(eqPreset = "Plat", eqBands = bandes, eqPreampDb = 0f)
                             s = n
                             setAudioSettings(n)
@@ -223,7 +224,10 @@ private fun Bande(titre: String, valeur: Float, onChange: (Float, Boolean) -> Un
             onValueChangeFinished = { onChange(v, true) },
             valueRange = -12f..12f,
             steps = 47,
-            modifier = Modifier.semantics { contentDescription = tr(R.string.band_gain, titre) },
+            modifier = Modifier.semantics {
+                contentDescription = tr(R.string.band_gain, titre)
+                stateDescription = String.format(Locale.getDefault(), "%+.1f dB", v)
+            },
         )
     }
 }

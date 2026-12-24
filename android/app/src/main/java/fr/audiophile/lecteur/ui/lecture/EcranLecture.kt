@@ -11,6 +11,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -68,6 +69,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -96,6 +98,7 @@ import fr.audiophile.lecteur.core.ArtSize
 import fr.audiophile.lecteur.core.AudioBadge
 import fr.audiophile.lecteur.core.PlaybackStatus
 import fr.audiophile.lecteur.core.RepeatMode
+import fr.audiophile.lecteur.engine.CacheFile
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.engine.elementFile
 import fr.audiophile.lecteur.ui.components.Badges
@@ -103,8 +106,8 @@ import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.Pochette
 import fr.audiophile.lecteur.ui.components.Routes
 import fr.audiophile.lecteur.ui.components.formatDuree
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 private fun couleur(argb: UInt) = Color(argb.toInt())
@@ -343,7 +346,7 @@ fun EcranLecture(onFermer: () -> Unit) {
         ) {
             val aleatoire = etat?.shuffle == true
             IconButton(
-                onClick = { Moteur.lancer { setShuffle(!aleatoire) } },
+                onClick = { Moteur.commander { setShuffle(!aleatoire) } },
                 modifier = Modifier.semantics { stateDescription = if (aleatoire) tr(R.string.enabled_f) else tr(R.string.disabled_f) },
             ) {
                 Icon(
@@ -352,20 +355,20 @@ fun EcranLecture(onFermer: () -> Unit) {
                     tint = if (aleatoire) accent else texte.copy(alpha = 0.7f),
                 )
             }
-            IconButton(onClick = { Moteur.lancer { previous() } }, modifier = Modifier.size(60.dp)) {
+            IconButton(onClick = { Moteur.commander { previous() } }, modifier = Modifier.size(60.dp)) {
                 Icon(Icons.Rounded.SkipPrevious, tr(R.string.prev_track), Modifier.size(40.dp), tint = texte)
             }
             FilledIconButton(
                 onClick = {
                     haptique.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    Moteur.lancer { toggle() }
+                    Moteur.commander { toggle() }
                 },
                 modifier = Modifier.size(78.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = texte, contentColor = Color.Black),
             ) {
                 Icon(if (joue) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (joue) tr(R.string.pause) else tr(R.string.play), Modifier.size(44.dp))
             }
-            IconButton(onClick = { Moteur.lancer { next() } }, modifier = Modifier.size(60.dp)) {
+            IconButton(onClick = { Moteur.commander { next() } }, modifier = Modifier.size(60.dp)) {
                 Icon(Icons.Rounded.SkipNext, tr(R.string.next_track), Modifier.size(40.dp), tint = texte)
             }
             val rep = etat?.repeat ?: RepeatMode.DESACTIVE
@@ -375,7 +378,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                     RepeatMode.TOUT -> RepeatMode.UN
                     RepeatMode.UN -> RepeatMode.DESACTIVE
                 }
-                Moteur.lancer { setRepeat(suivant) }
+                Moteur.commander { setRepeat(suivant) }
             }) {
                 Icon(
                     if (rep == RepeatMode.UN) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
@@ -458,7 +461,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         entete()
                         infos()
-                        BarreProgression(position, duree, texte, accent)
+                        BarreProgression(position, duree, etat?.currentUid, texte, accent)
                         commandes()
                         barreBas()
                     }
@@ -479,7 +482,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                 )
                 Spacer(Modifier.height(16.dp))
                 infos()
-                BarreProgression(position, duree, texte, accent)
+                BarreProgression(position, duree, etat?.currentUid, texte, accent)
                 commandes()
                 barreBas()
             }
@@ -489,6 +492,15 @@ fun EcranLecture(onFermer: () -> Unit) {
     if (feuilleFile) FeuilleFile { feuilleFile = false }
     if (feuilleSignal) FeuilleSignal { feuilleSignal = false }
     if (minuterie) DialogueMinuterie { minuterie = false }
+}
+
+/** Balayage des pochettes en cours. */
+private class Balayage {
+    /** Défilement lancé par l'écran pour suivre la lecture, et non par un geste. */
+    var automatique = false
+
+    /** Morceau en cours au début du geste. */
+    var depart: ULong? = null
 }
 
 /**
@@ -509,26 +521,45 @@ private fun PagerPochettes(
 ) {
     val pages = longueur.coerceAtLeast(1)
     val pager = rememberPagerState(initialPage = index.coerceIn(0, pages - 1)) { pages }
-    LaunchedEffect(index, pages) {
-        if (index in 0 until pages && pager.currentPage != index && !pager.isScrollInProgress) {
+    val balayage = remember { Balayage() }
+    // Geste annulé (le morceau a changé pendant le balayage) : se réaligner.
+    var realigner by remember { mutableIntStateOf(0) }
+    LaunchedEffect(index, pages, realigner) {
+        if (index !in 0 until pages) return@LaunchedEffect
+        // Un geste en cours se termine d'abord.
+        snapshotFlow { pager.isScrollInProgress }.first { !it }
+        if (pager.currentPage != index) {
+            balayage.automatique = true
             if (kotlin.math.abs(pager.currentPage - index) > 3) pager.scrollToPage(index) else pager.animateScrollToPage(index)
         }
     }
     LaunchedEffect(pager) {
-        snapshotFlow { pager.isScrollInProgress to pager.settledPage }
-            .filter { !it.first }
-            .distinctUntilChanged()
-            .collect { (_, cible) ->
-                val actuel = Moteur.etat.value?.queueIndex?.toInt() ?: return@collect
-                if (cible != actuel && cible in 0 until pages) {
-                    Moteur.lancer {
-                        when (cible) {
-                            actuel + 1 -> next()
-                            else -> jumpTo(cible.toUInt())
-                        }
-                    }
-                }
+        // Le doigt reprend la main sur un défilement automatique.
+        pager.interactionSource.interactions.filterIsInstance<DragInteraction.Start>().collect {
+            balayage.automatique = false
+            balayage.depart = Moteur.etat.value?.currentUid
+        }
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress to pager.settledPage }.collect { (defile, cible) ->
+            val e = Moteur.etat.value ?: return@collect
+            if (defile) {
+                if (balayage.depart == null) balayage.depart = e.currentUid
+                return@collect
             }
+            val valable = !balayage.automatique && balayage.depart != null && balayage.depart == e.currentUid
+            balayage.automatique = false
+            balayage.depart = null
+            val actuel = e.queueIndex?.toInt() ?: return@collect
+            if (cible == actuel) return@collect
+            if (!valable) {
+                realigner++
+                return@collect
+            }
+            // Dans les deux sens : une lecture en pause reste en pause.
+            val uid = CacheFile.element(cible)?.uid ?: return@collect
+            Moteur.commander { jumpTo(uid, true) }
+        }
     }
     val echelle by animateFloatAsState(if (joue) 1f else 0.86f, tween(350), label = "echelle")
     // En paysage, la pochette carrée est limitée par la hauteur disponible.
@@ -563,8 +594,12 @@ private fun PagerPochettes(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BarreProgression(position: State<Long>, duree: Long, texte: Color, accent: Color) {
+private fun BarreProgression(position: State<Long>, duree: Long, uid: ULong?, texte: Color, accent: Color) {
     var glisse by remember { mutableStateOf<Float?>(null) }
+    // Morceau visé par le geste : si un autre commence avant le relâchement, le
+    // geste est abandonné au lieu de s'appliquer au nouveau.
+    var vise by remember { mutableStateOf<ULong?>(null) }
+    LaunchedEffect(uid) { glisse = null }
     val pos = position.value
     val valeur = glisse ?: (pos.toFloat() / duree).coerceIn(0f, 1f)
     val affiche = glisse?.let { (it * duree).toLong() } ?: pos
@@ -595,10 +630,17 @@ private fun BarreProgression(position: State<Long>, duree: Long, texte: Color, a
             }
             Slider(
                 value = valeur,
-                onValueChange = { glisse = it },
+                onValueChange = {
+                    if (vise == null) vise = uid
+                    if (vise == uid) glisse = it
+                },
                 onValueChangeFinished = {
-                    glisse?.let { v -> Moteur.lancer { seek((v * duree).toLong()) } }
+                    val v = glisse
+                    if (v != null && vise == uid && uid == Moteur.etat.value?.currentUid) {
+                        Moteur.commander { seek((v * duree).toLong()) }
+                    }
                     glisse = null
+                    vise = null
                 },
                 colors = SliderDefaults.colors(
                     thumbColor = texte,

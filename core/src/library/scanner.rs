@@ -106,13 +106,16 @@ impl Job {
     }
 }
 
-/// Ce que l'analyse a trouvé de neuf pour les pochettes.
+/// Conséquences d'une analyse hors de la base, même si elle échoue.
 #[derive(Default)]
-pub struct ArtChanges {
-    /// Clés des morceaux ajoutés ou relus.
-    pub keys: HashSet<String>,
+pub struct Changes {
+    /// Clés de pochette des morceaux ajoutés ou relus.
+    pub art_keys: HashSet<String>,
     /// Dernier changement (ms) des images de chaque dossier.
     pub images: HashMap<String, i64>,
+    /// Morceaux dont le fichier a changé de place : ancien identifiant,
+    /// identifiant actuel (souvent le même).
+    pub moved: Vec<(i64, i64)>,
 }
 
 /// Ensemble des fichiers trouvés sur le disque.
@@ -128,8 +131,10 @@ struct Found {
 
 fn collect(roots: &[String], cancel: &AtomicBool) -> Found {
     let mut found = Found::default();
+    // Un dossier choisi peut en contenir un autre : chaque fichier une fois.
+    let mut known: HashSet<PathBuf> = HashSet::new();
     for root in roots {
-        let before = found.files.len();
+        let mut audio_files = 0usize;
         let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
             if e.depth() > 0 && name.starts_with('.') {
@@ -156,7 +161,12 @@ fn collect(roots: &[String], cancel: &AtomicBool) -> Found {
                 continue;
             }
             let p = entry.path();
-            if is_audio_path(p) {
+            let audio = is_audio_path(p);
+            audio_files += audio as usize;
+            if !(audio || is_cue(p) || is_image_path(p)) || !known.insert(p.to_path_buf()) {
+                continue;
+            }
+            if audio {
                 match entry.metadata() {
                     Ok(md) => {
                         let (m, s) = file_stamp(&md);
@@ -168,11 +178,11 @@ fn collect(roots: &[String], cancel: &AtomicBool) -> Found {
                 if let Ok(md) = entry.metadata() {
                     found.cues.push((p.to_path_buf(), file_stamp(&md).0));
                 }
-            } else if is_image_path(p) {
+            } else {
                 found.images.push(p.to_path_buf());
             }
         }
-        if found.files.len() == before {
+        if audio_files == 0 {
             found.doubtful.push(PathBuf::from(root));
         }
     }
@@ -383,7 +393,7 @@ fn write_batch(db: &Db, batch: &Batch, now: i64) -> Result<()> {
 /// Reporte les favoris, écoutes et playlists d'un morceau absent sur une
 /// copie identique restée présente (taille, durée et étiquettes égales) :
 /// musique copiée ailleurs avant le retrait de son ancien dossier.
-fn adopt_copies(conn: &rusqlite::Connection) -> Result<()> {
+fn adopt_copies(conn: &rusqlite::Connection) -> Result<Vec<(i64, i64)>> {
     let pairs: Vec<(i64, i64)> = conn
         .prepare(
             "SELECT a.id, MIN(p.id) FROM tracks a JOIN present_tracks p
@@ -395,25 +405,24 @@ fn adopt_copies(conn: &rusqlite::Connection) -> Result<()> {
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    for (from, to) in pairs {
-        merge_tracks(conn, from, to)?;
+    for (from, to) in &pairs {
+        merge_tracks(conn, *from, *to)?;
     }
-    Ok(())
+    Ok(pairs)
 }
 
-/// Lance l'analyse. `full` force la relecture de tous les fichiers. `art`
-/// reçoit ce qui a changé pour les pochettes, même si l'analyse échoue.
+/// Lance l'analyse. `full` force la relecture de tous les fichiers.
 pub fn scan(
     db: &Db,
     roots: &[String],
     full: bool,
     cancel: &AtomicBool,
     progress: &(dyn Fn(u32, u32, &str) + Sync),
-    art: &mut ArtChanges,
+    changes: &mut Changes,
 ) -> Result<ScanSummary> {
     let started = Instant::now();
     let found = collect(roots, cancel);
-    art.images = found.image_stamps();
+    changes.images = found.image_stamps();
 
     // Feuilles CUE : fichier audio → feuille.
     let audio_set: HashSet<PathBuf> = found.files.iter().map(|(p, _, _)| p.clone()).collect();
@@ -586,6 +595,9 @@ pub fn scan(
             });
         }
         drop(tx);
+        // Possédé ici : si l'écriture échoue (stockage plein), il est libéré
+        // en sortant et les lecteurs, au lieu d'attendre une place, s'arrêtent.
+        let rx = rx;
         let mut batch: Batch = Vec::with_capacity(200);
         let mut created: HashSet<Key> = HashSet::new();
         for v in rx.iter() {
@@ -608,7 +620,7 @@ pub fn scan(
                         old
                     }
                 };
-                art.keys.insert(t.art_key.clone());
+                changes.art_keys.insert(t.art_key.clone());
                 batch.push((t, relink));
             }
             if batch.len() >= 200 {
@@ -639,9 +651,12 @@ pub fn scan(
         for (from, to) in &merges {
             merge_tracks(&tx, *from, *to)?;
         }
-        adopt_copies(&tx)?;
+        let adopted = adopt_copies(&tx)?;
         tx.commit()?;
+        changes.moved = merges.into_iter().chain(adopted).collect();
     }
+
+    changes.moved.extend(relinks.done.iter().map(|id| (*id, *id)));
 
     let total_rows: i64 = db
         .read

@@ -80,6 +80,20 @@ pub fn sort_key(s: &str) -> String {
     f
 }
 
+/// Nom d'un dossier d'après son chemin.
+pub fn folder_name(folder: &str) -> String {
+    std::path::Path::new(folder)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder.to_string())
+}
+
+/// Rang d'un morceau sans album, affiché sous le nom de son dossier : ce nom,
+/// puis le chemin pour ne pas mêler deux dossiers homonymes.
+pub fn folder_sort_key(folder: &str) -> String {
+    format!("{} {folder}", sort_key(&folder_name(folder)))
+}
+
 /// Lettre d'index pour la barre alphabétique : A–Z ou « # ».
 pub fn index_letter(s: &str) -> String {
     match sort_key(s).chars().next() {

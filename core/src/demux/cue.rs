@@ -3,7 +3,7 @@
 //! Permet d'afficher et de lire chaque piste d'un album stocké dans un seul
 //! fichier (FLAC/APE/WavPack + .cue).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default)]
@@ -23,11 +23,24 @@ pub struct CueSheet {
     pub performer: Option<String>,
     pub genre: Option<String>,
     pub date: Option<String>,
+    /// Numéro du disque (`REM DISCNUMBER`), 0 si absent.
+    pub disc: u32,
     pub tracks: Vec<CueTrack>,
 }
 
-/// Décode le texte : UTF-8 (avec ou sans BOM), sinon Windows-1252/Latin-1.
+/// Décode le texte : UTF-16 avec BOM (« Unicode » du Bloc-notes), UTF-8 (avec
+/// ou sans BOM), sinon Windows-1252/Latin-1.
 pub fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return utf16(u16::from_le_bytes);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return utf16(u16::from_be_bytes);
+    }
     let b = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
@@ -74,40 +87,34 @@ fn parse_msf(s: &str) -> Option<f64> {
     Some(m as f64 * 60.0 + sec as f64 + f as f64 / 75.0)
 }
 
-/// Résout le fichier référencé (insensible à la casse, extension parfois
-/// erronée : on accepte un fichier de même nom avec une autre extension audio).
-fn resolve_file(dir: &Path, name: &str) -> PathBuf {
-    let direct = dir.join(name);
-    if direct.exists() {
-        return direct;
-    }
-    let wanted = Path::new(name);
-    let stem = wanted
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let lower = name.to_lowercase();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        let mut same_stem = None;
-        for e in rd.flatten() {
-            let fname = e.file_name().to_string_lossy().to_string();
-            if fname.to_lowercase() == lower {
-                return e.path();
-            }
-            let p = e.path();
-            let s = p
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if s == stem && crate::library::scanner::is_audio_path(&p) {
-                same_stem = Some(p);
-            }
-        }
-        if let Some(p) = same_stem {
-            return p;
-        }
-    }
-    direct
+/// Contenu des dossiers déjà lus pour une feuille.
+type Listings = HashMap<PathBuf, Vec<PathBuf>>;
+
+/// Résout le fichier référencé : nom exact, sinon à la casse près, sinon même
+/// nom avec une autre extension audio (feuille écrite avant la conversion).
+/// Le chemin renvoyé est celui du disque : le stockage d'Android ignore la
+/// casse, un chemin mal orthographié « existerait » sans correspondre à aucun
+/// fichier trouvé par l'analyse.
+fn resolve_file(base: &Path, name: &str, listings: &mut Listings) -> PathBuf {
+    let direct = base.join(name.replace('\\', "/"));
+    let (Some(dir), Some(wanted)) = (direct.parent(), direct.file_name()) else { return direct };
+    let files = listings.entry(dir.to_path_buf()).or_insert_with(|| {
+        let rd = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        let mut v: Vec<PathBuf> = rd.map(|e| e.path()).collect();
+        v.sort();
+        v
+    });
+    let lower = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().to_lowercase());
+    let named = files
+        .iter()
+        .find(|p| p.file_name() == Some(wanted))
+        .or_else(|| files.iter().find(|p| lower(p.file_name()) == lower(Some(wanted))))
+        .or_else(|| {
+            let stem = lower(direct.file_stem());
+            let mut same = files.iter().filter(|p| lower(p.file_stem()) == stem);
+            same.find(|p| crate::library::scanner::is_audio_path(p))
+        });
+    named.cloned().unwrap_or(direct)
 }
 
 pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
@@ -116,6 +123,10 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
     let mut cur: Option<CueTrack> = None;
     // INDEX 00 et le fichier où il se trouve.
     let mut index00: Option<(f64, PathBuf)> = None;
+    // Piste de données : son titre n'est ni celui de l'album ni celui d'un
+    // morceau.
+    let mut data_track = false;
+    let mut listings = Listings::new();
 
     let finish = |sheet: &mut CueSheet, cur: &mut Option<CueTrack>, index00: &mut Option<(f64, PathBuf)>| {
         let pregap = index00.take();
@@ -147,12 +158,13 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
                     finish(&mut sheet, &mut cur, &mut index00);
                 }
                 let (name, _) = read_arg(rest);
-                file = resolve_file(base_dir, &name);
+                file = resolve_file(base_dir, &name, &mut listings);
             }
             "TRACK" => {
                 finish(&mut sheet, &mut cur, &mut index00);
                 let (num, kind) = read_arg(rest);
-                if !kind.trim().eq_ignore_ascii_case("AUDIO") {
+                data_track = !kind.trim().eq_ignore_ascii_case("AUDIO");
+                if data_track {
                     continue;
                 }
                 cur = Some(CueTrack {
@@ -178,6 +190,7 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
                     _ => {}
                 }
             }
+            "TITLE" | "PERFORMER" if data_track => {}
             "TITLE" => {
                 let (v, _) = read_arg(rest);
                 match cur.as_mut() {
@@ -198,6 +211,7 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
                 match key.to_ascii_uppercase().as_str() {
                     "GENRE" => sheet.genre = Some(value),
                     "DATE" => sheet.date = Some(value),
+                    "DISCNUMBER" => sheet.disc = value.parse().unwrap_or(0),
                     _ => {}
                 }
             }
@@ -242,6 +256,24 @@ pub fn tracks_of(sheet: &CueSheet, audio: &Path) -> Vec<(usize, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piste_de_donnees_et_numero_de_disque() {
+        let text = "REM DISCNUMBER 2\nTITLE \"Vrai album\"\nFILE \"a.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Un\"\n    INDEX 01 00:00:00\n  TRACK 02 MODE1/2352\n    TITLE \"Donnees\"\n    PERFORMER \"X\"\n    INDEX 01 05:00:00\n";
+        let s = parse(text, Path::new("/inexistant")).unwrap();
+        assert_eq!((s.title.as_deref(), s.performer.as_deref(), s.disc), (Some("Vrai album"), None, 2));
+        assert_eq!(s.tracks.len(), 1);
+    }
+
+    #[test]
+    fn textes_utf16() {
+        let text = "[00:01.00]Première ligne\n";
+        let le: Vec<u8> = [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let be: Vec<u8> = [0xFE, 0xFF].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        assert_eq!(decode_text(&le), text);
+        assert_eq!(decode_text(&be), text);
+        assert_eq!(decode_text(&[0xFF, 0xFE, 0x41]), "");
+    }
 
     #[test]
     fn debut_de_piste_apres_le_changement_de_fichier() {

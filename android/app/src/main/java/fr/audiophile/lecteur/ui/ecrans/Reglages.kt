@@ -3,6 +3,7 @@ package fr.audiophile.lecteur.ui.ecrans
 import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.tr
 import fr.audiophile.lecteur.trn
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
@@ -47,6 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import fr.audiophile.lecteur.BuildConfig
 import fr.audiophile.lecteur.core.AudioSettings
@@ -84,7 +91,8 @@ fun LigneInterrupteur(titre: String, sousTitre: String?, coche: Boolean, actif: 
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = actif) { onChange(!coche) }
+            // Ligne entière : TalkBack lit le titre avec l'état de l'interrupteur.
+            .toggleable(value = coche, enabled = actif, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = MargeEcran, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -93,7 +101,7 @@ fun LigneInterrupteur(titre: String, sousTitre: String?, coche: Boolean, actif: 
             sousTitre?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = coche, onCheckedChange = onChange, enabled = actif)
+        Switch(checked = coche, onCheckedChange = null, enabled = actif)
     }
 }
 
@@ -123,7 +131,7 @@ fun <T> LigneChoix(titre: String, options: List<Pair<T, String>>, actuel: T, onC
             onDismissRequest = { ouvert = false },
             title = { Text(titre) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     options.forEach { (v, libelle) ->
                         Row(
                             Modifier
@@ -162,9 +170,26 @@ fun LigneCurseur(
             Text(titre, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(format(v), color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = v, onValueChange = { v = it }, valueRange = plage, steps = pas, onValueChangeFinished = { onFin(v) })
+        Slider(
+            value = v,
+            onValueChange = { v = it },
+            valueRange = plage,
+            steps = pas,
+            onValueChangeFinished = { onFin(v) },
+            modifier = Modifier.semantics {
+                contentDescription = titre
+                stateDescription = format(v)
+            },
+        )
     }
 }
+
+/** Chemin du dossier choisi ; un message si Android n'en donne pas d'utilisable. */
+private fun dossierOuErreur(uri: Uri): String? =
+    cheminDepuisArbre(uri) ?: run {
+        Moteur.signalerErreur(tr(R.string.folder_unusable))
+        null
+    }
 
 private fun db(v: Float) = String.format(Locale.getDefault(), "%+.1f dB", v)
 
@@ -192,24 +217,24 @@ fun EcranReglages() {
         val actuel = s ?: return
         val n = f(actuel)
         s = n
-        Moteur.lancer { setAudioSettings(n) }
+        Moteur.modifier { setAudioSettings(n) }
     }
 
     fun enregistrerDossiers(liste: List<String>) {
         dossiers = liste
-        Moteur.lancer {
+        Moteur.modifier {
             setLibraryFolders(liste)
             startScan(false)
         }
     }
 
     val ajoutDossier = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { cheminDepuisArbre(it) }?.let { if (it !in dossiers) enregistrerDossiers(dossiers + it) }
+        uri?.let { dossierOuErreur(it) }?.let { if (it !in dossiers) enregistrerDossiers(dossiers + it) }
     }
     val choixParoles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { cheminDepuisArbre(it) }?.let { p ->
+        uri?.let { dossierOuErreur(it) }?.let { p ->
             dossierParoles = p
-            Moteur.lancer { setLyricsFolder(p) }
+            Moteur.modifier { setLyricsFolder(p) }
         }
     }
 
@@ -250,7 +275,7 @@ fun EcranReglages() {
             item {
                 val a = analyse
                 val etat = when (a) {
-                    is EtatAnalyse.EnCours -> tr(R.string.scan_running, a.fait, a.total)
+                    is EtatAnalyse.EnCours -> if (a.total > 0) tr(R.string.scan_running, a.fait, a.total) else tr(R.string.library_scanning)
                     is EtatAnalyse.Terminee ->
                         listOfNotNull(
                             tr(R.string.scan_last, a.resume.added, a.resume.updated, a.resume.removed, a.resume.total),
@@ -273,7 +298,7 @@ fun EcranReglages() {
                 if (dossierParoles != null) {
                     LigneLien(tr(R.string.lyrics_folder_clear), null) {
                         dossierParoles = null
-                        Moteur.lancer { setLyricsFolder(null) }
+                        Moteur.modifier { setLyricsFolder(null) }
                     }
                 }
             }

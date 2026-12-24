@@ -13,7 +13,9 @@ use crate::error::Result;
 /// Version 3 : colonne `absent`. Un fichier disparu n'est plus effacé de la
 /// base mais marqué absent : ses favoris, compteurs et playlists reviennent
 /// avec lui. Les requêtes d'affichage lisent la vue `present_tracks`.
-const SCHEMA_VERSION: i32 = 3;
+/// Version 4 : les morceaux sans album sont rangés sous le nom de leur
+/// dossier, celui qui est affiché, et non sous son chemin.
+const SCHEMA_VERSION: i32 = 4;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -184,6 +186,23 @@ fn migrate_absent(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Recalcule le rang des morceaux sans album (version 4).
+fn migrate_folder_sort(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    let folders: Vec<String> = tx
+        .prepare("SELECT DISTINCT folder FROM tracks WHERE album = ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    {
+        let mut st = tx.prepare("UPDATE tracks SET sort_album = ?1 WHERE folder = ?2 AND album = ''")?;
+        for f in folders {
+            st.execute(params![crate::util::folder_sort_key(&f), f])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Reporte favori, écoutes et playlists du morceau `from` sur `to` (le même
 /// enregistrement, sous un autre chemin), puis masque `from`. La ligne n'est
 /// pas supprimée : son identifiant ne doit pas désigner un jour un autre
@@ -236,6 +255,9 @@ impl Db {
             if n > 0 {
                 log::info!("migration : badge Hi-Res corrigé pour {n} morceaux");
             }
+        }
+        if version < 4 {
+            migrate_folder_sort(&mut w)?;
         }
         if version < SCHEMA_VERSION {
             w.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -318,7 +340,7 @@ mod tests {
             assert!(!old.contains("absent"));
             c.execute_batch(&old).unwrap();
             c.execute_batch(
-                "INSERT INTO tracks(id, path, folder, filename, title, favorite, play_count) VALUES (7, 'a', '/', 'a', 'Été', 1, 3);
+                "INSERT INTO tracks(id, path, folder, filename, title, favorite, play_count) VALUES (7, 'a', '/m/Les Démos', 'a', 'Été', 1, 3);
                  INSERT INTO playlists(id, name, created, modified) VALUES (1, 'p', 0, 0);
                  INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (1, 0, 7);
                  PRAGMA user_version = 2;",
@@ -339,6 +361,8 @@ mod tests {
             assert_eq!(row, (7, 1, 3, 1));
             let v: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
             assert_eq!(v, SCHEMA_VERSION);
+            let sort: String = c.query_row("SELECT sort_album FROM tracks", [], |r| r.get(0)).unwrap();
+            assert_eq!(sort, "demos /m/Les Démos");
         }
     }
 

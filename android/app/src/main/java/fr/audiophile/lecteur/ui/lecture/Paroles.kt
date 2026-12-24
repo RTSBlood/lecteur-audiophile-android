@@ -51,6 +51,7 @@ import fr.audiophile.lecteur.core.LyricLine
 import fr.audiophile.lecteur.core.LyricsData
 import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.ui.components.Chargement
 import fr.audiophile.lecteur.ui.components.EtatVide
 
 private val CURSEUR_VIDE = LyricCursor(line = -1, word = -1, wordProgress = 0f, lineProgress = 0f)
@@ -66,10 +67,18 @@ private val CURSEUR_VIDE = LyricCursor(line = -1, word = -1, wordProgress = 0f, 
  */
 @Composable
 fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Modifier = Modifier) {
-    val donnees by produceState<LyricsData?>(null, t.id, t.path) {
-        value = Moteur.lire(null) { lyrics(t) }
+    // Un état par morceau : « Aucune parole » seulement une fois la réponse lue.
+    val donnees = remember(t.id, t.path, t.artKey) { mutableStateOf<LyricsData?>(null) }
+    val lues = remember(t.id, t.path, t.artKey) { mutableStateOf(false) }
+    LaunchedEffect(t.id, t.path, t.artKey) {
+        donnees.value = Moteur.lire<LyricsData?>(null) { lyrics(t) }
+        lues.value = true
     }
-    val d = donnees
+    val d = donnees.value
+    if (!lues.value) {
+        Chargement(modifier)
+        return
+    }
     if (d == null || d.lines.isEmpty()) {
         EtatVide(
             Icons.Rounded.Lyrics,
@@ -121,7 +130,7 @@ fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Mo
             itemsIndexed(d.lines, contentType = { _, _ -> "ligne" }) { i, ligne ->
                 LigneParole(ligne, i, ligneActive, { curseur.value }, couleur) {
                     auto = true
-                    Moteur.lancer { seek(ligne.startMs) }
+                    Moteur.commander { seek(ligne.startMs) }
                 }
             }
             item {

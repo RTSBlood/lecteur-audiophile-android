@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use crate::audio::filter::eq;
 use crate::demux::Demuxer;
 use crate::error::{CoreError, EngineError};
+use crate::library::artwork::ExternalArt;
 use crate::library::models::*;
 use crate::library::scan_gate::ScanGate;
 use crate::library::{badges, format_summary, Library};
@@ -55,8 +56,6 @@ pub struct QueueState {
     pub length: u32,
     pub current_index: Option<u32>,
     pub shuffle: bool,
-    /// Durée restante, morceau courant compris.
-    pub remaining_ms: i64,
 }
 
 /// Tranche de la file `[start, start + items.len())`.
@@ -74,6 +73,8 @@ pub struct PlayerSnapshot {
     pub current_uid: Option<u64>,
     pub queue_index: Option<u32>,
     pub queue_length: u32,
+    /// Durée du morceau courant et des suivants.
+    pub queue_remaining_ms: i64,
     pub position_ms: i64,
     pub duration_ms: i64,
     pub shuffle: bool,
@@ -141,11 +142,25 @@ pub trait EngineListener: Send + Sync {
     fn on_event(&self, event: EngineEvent);
 }
 
-/// Morceaux ouverts hors bibliothèque (« Ouvrir avec »).
+/// Morceau ouvert hors bibliothèque (« Ouvrir avec ») : le dernier seulement,
+/// puisqu'il remplace la file.
 #[derive(Default)]
-struct Externals {
-    tracks: HashMap<String, TrackInfo>,
-    art: HashMap<String, String>,
+struct External {
+    track: Option<TrackInfo>,
+    art: Option<Arc<ExternalArt>>,
+    /// Nombre d'ouvertures : Android réutilise les adresses `/proc/self/fd/N`,
+    /// chaque ouverture a donc sa propre clé de pochette.
+    count: u64,
+}
+
+impl External {
+    fn art_for(&self, key: &str) -> Option<Arc<ExternalArt>> {
+        self.track.as_ref().filter(|t| t.art_key == key).and(self.art.clone())
+    }
+
+    fn track_for(&self, path: &str) -> Option<TrackInfo> {
+        self.track.as_ref().filter(|t| t.path == path).cloned()
+    }
 }
 
 /// Messages vers le thread des événements.
@@ -164,7 +179,7 @@ pub struct MusicEngine {
     scan_gate: Arc<ScanGate>,
     lyrics: Mutex<Option<(String, LyricsData)>>,
     lyrics_dir: Mutex<Option<String>>,
-    externals: Arc<Mutex<Externals>>,
+    external: Arc<Mutex<External>>,
     saved_queue_version: AtomicU64,
 }
 
@@ -187,19 +202,22 @@ fn init_logging() {
     });
 }
 
-fn external_track(path: &str) -> Result<(TrackInfo, PlayItem), CoreError> {
+/// `name` : nom du document, quand `path` n'est que l'adresse d'un
+/// descripteur.
+fn external_track(path: &str, name: Option<&str>, count: u64) -> Result<(TrackInfo, PlayItem, ExternalArt), CoreError> {
     let demux = Demuxer::open(path)?;
     let info = demux.info.clone();
     let tag = |k: &str| demux.tag(k).unwrap_or_default();
     let title = Some(tag("title")).filter(|s| !s.is_empty()).unwrap_or_else(|| {
-        Path::new(path)
-            .file_stem()
+        Some(name.unwrap_or(path))
+            .filter(|n| !n.starts_with("/proc/"))
+            .and_then(|n| Path::new(n).file_stem())
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| crate::i18n::t("audio_file").into())
     });
     let artist = tag("artist");
     let album = tag("album");
-    let art_key = hash_hex(&["externe", path]);
+    let art_key = hash_hex(&["externe", path, &count.to_string()]);
     let duration_ms = (info.duration * 1000.0) as i64;
     let channels = info.channels.num() as u32;
     let rate = if info.is_dsd { info.dsd_byte_rate * 8 } else { info.sample_rate };
@@ -257,7 +275,8 @@ fn external_track(path: &str) -> Result<(TrackInfo, PlayItem), CoreError> {
         replaygain: demux.replaygain().unwrap_or_default(),
         ..Default::default()
     };
-    Ok((t, item))
+    let art = ExternalArt::new(path, demux.attached_picture());
+    Ok((t, item, art))
 }
 
 /// Fiche minimale d'un morceau de la file absent de la base (supprimé
@@ -299,11 +318,11 @@ fn track_from_item(item: &PlayItem) -> TrackInfo {
 }
 
 /// Informations d'un morceau de la file pour l'interface.
-fn track_for_item(library: &Library, ext: &Mutex<Externals>, item: &PlayItem) -> TrackInfo {
+fn track_for_item(library: &Library, ext: &Mutex<External>, item: &PlayItem) -> TrackInfo {
     let found = if item.track_id >= 0 {
         library.track(item.track_id).ok().flatten()
     } else {
-        ext.lock().tracks.get(&item.path).cloned()
+        ext.lock().track_for(&item.path)
     };
     found.unwrap_or_else(|| track_from_item(item))
 }
@@ -313,15 +332,11 @@ fn queue_state(shared: &PlayerShared) -> QueueState {
         let s = shared.state.read();
         (s.entries.clone(), s.queue_version, s.current_index, s.shuffle)
     };
-    let remaining_ms = idx
-        .map(|i| entries.iter().skip(i).map(|e| e.item.duration_ms.max(0)).sum::<i64>())
-        .unwrap_or(0);
     QueueState {
         version,
         length: entries.len() as u32,
         current_index: idx.map(|i| i as u32),
         shuffle,
-        remaining_ms,
     }
 }
 
@@ -330,10 +345,10 @@ fn queue_state(shared: &PlayerShared) -> QueueState {
 fn build_snapshot(
     shared: &PlayerShared,
     library: &Library,
-    externals: &Mutex<Externals>,
+    external: &Mutex<External>,
     cache: &mut Option<(u64, TrackInfo)>,
 ) -> PlayerSnapshot {
-    let (status, item, uid, idx, len, dur, shuffle, repeat, volume, signal, sleep_end, sleep_eot) = {
+    let (status, item, uid, idx, len, remaining, dur, shuffle, repeat, volume, signal, sleep_end, sleep_eot) = {
         let s = shared.state.read();
         let idx = s.current_index;
         let entry = idx.and_then(|i| s.entries.get(i));
@@ -343,6 +358,7 @@ fn build_snapshot(
             entry.map(|e| e.uid),
             idx,
             s.entries.len(),
+            idx.map(|i| s.entries.iter().skip(i).map(|e| e.item.duration_ms.max(0)).sum::<i64>()).unwrap_or(0),
             s.duration,
             s.shuffle,
             s.repeat,
@@ -356,7 +372,7 @@ fn build_snapshot(
         (Some(u), Some(i)) => match cache {
             Some((cu, t)) if *cu == u => Some(t.clone()),
             _ => {
-                let t = track_for_item(library, externals, &i);
+                let t = track_for_item(library, external, &i);
                 *cache = Some((u, t.clone()));
                 Some(t)
             }
@@ -374,6 +390,7 @@ fn build_snapshot(
         current_uid: uid,
         queue_index: idx.map(|i| i as u32),
         queue_length: len as u32,
+        queue_remaining_ms: remaining,
         position_ms: (shared.position() * 1000.0) as i64,
         duration_ms,
         shuffle,
@@ -398,7 +415,7 @@ fn spawn_dispatcher(
     library: Arc<Library>,
     listener: Arc<dyn EngineListener>,
     shared: Arc<PlayerShared>,
-    externals: Arc<Mutex<Externals>>,
+    external: Arc<Mutex<External>>,
 ) {
     let _ = std::thread::Builder::new()
         .name("lecteur-evenements".into())
@@ -459,7 +476,7 @@ fn spawn_dispatcher(
                     deliver(&listener, EngineEvent::FileModifiee { state: queue_state(&shared) });
                 }
                 if state {
-                    let snapshot = build_snapshot(&shared, &library, &externals, &mut cache);
+                    let snapshot = build_snapshot(&shared, &library, &external, &mut cache);
                     deliver(&listener, EngineEvent::EtatLecture { snapshot });
                 }
             }
@@ -474,7 +491,13 @@ const ALL_DOMAINS: [LibraryDomain; 4] = [
 ];
 
 /// Une passe d'analyse, avec la liste de dossiers du moment.
-fn scan_once(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>) -> Result<ScanSummary, CoreError> {
+fn scan_once(
+    library: &Library,
+    gate: &ScanGate,
+    full: bool,
+    tx: &Sender<DispatchMsg>,
+    player: &Sender<Command>,
+) -> Result<ScanSummary, CoreError> {
     let last = Mutex::new(Instant::now() - Duration::from_secs(1));
     let progress = |done: u32, total: u32, name: &str| {
         let mut l = last.lock();
@@ -488,17 +511,31 @@ fn scan_once(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<Dispatc
         }
     };
     let roots = library.roots()?;
-    library.scan(&roots, full, gate.cancel_flag(), &progress)
+    let (summary, moved) = library.scan(&roots, full, gate.cancel_flag(), &progress);
+    // La file en cours suit les fichiers déplacés.
+    if !moved.is_empty() {
+        let ids: Vec<i64> = moved.iter().map(|(_, now)| *now).collect();
+        let items: HashMap<i64, Arc<PlayItem>> = library.play_items(&ids)?.into_iter().map(|i| (i.track_id, i)).collect();
+        let updates = moved.iter().filter_map(|(old, now)| Some((*old, items.get(now)?.clone()))).collect();
+        let _ = player.send(Command::UpdateItems(updates));
+    }
+    summary
 }
 
 /// Thread d'analyse : la passe demandée, puis celles demandées entre-temps
 /// (dossier ajouté pendant l'analyse). Quoi qu'il arrive, la place est
 /// libérée et un événement de fin est envoyé.
-fn run_scans(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>) {
+fn run_scans(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>, player: &Sender<Command>) {
     let mut full = full;
     let mut done: Option<ScanSummary> = None;
     loop {
-        let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_once(library, gate, full, tx)))
+        // Annoncée dès le parcours des dossiers, avant le premier fichier lu.
+        let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseProgression {
+            done: 0,
+            total: 0,
+            current: String::new(),
+        }));
+        let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_once(library, gate, full, tx, player)))
             .unwrap_or_else(|_| Err(CoreError::Metadata(crate::i18n::t("unknown").into())));
         let next = gate.next();
         let _ = tx.send(DispatchMsg::Library(ALL_DOMAINS.to_vec()));
@@ -552,8 +589,8 @@ impl MusicEngine {
             let _ = player_tx.send(DispatchMsg::Player(e));
         });
         let player = Player::new(settings.clone(), config.caps, platform, emitter)?;
-        let externals = Arc::new(Mutex::new(Externals::default()));
-        spawn_dispatcher(rx, library.clone(), listener, player.shared.clone(), externals.clone());
+        let external = Arc::new(Mutex::new(External::default()));
+        spawn_dispatcher(rx, library.clone(), listener, player.shared.clone(), external.clone());
         Ok(Arc::new(MusicEngine {
             library,
             player,
@@ -562,7 +599,7 @@ impl MusicEngine {
             scan_gate: Arc::new(ScanGate::default()),
             lyrics: Mutex::new(None),
             lyrics_dir: Mutex::new(lyrics_dir),
-            externals,
+            external,
             saved_queue_version: AtomicU64::new(u64::MAX),
         }))
     }
@@ -596,9 +633,10 @@ impl MusicEngine {
         let library = self.library.clone();
         let tx = self.dispatch.clone();
         let gate = self.scan_gate.clone();
+        let player = self.player.sender();
         let spawned = std::thread::Builder::new()
             .name("lecteur-analyse".into())
-            .spawn(move || run_scans(&library, &gate, full, &tx));
+            .spawn(move || run_scans(&library, &gate, full, &tx, &player));
         if let Err(e) = spawned {
             self.scan_gate.release();
             return Err(CoreError::Io(e).into());
@@ -741,8 +779,8 @@ impl MusicEngine {
         Ok(())
     }
 
-    pub fn remove_from_playlist(&self, id: i64, position: u32) -> R<()> {
-        self.library.remove_from_playlist(id, position)?;
+    pub fn remove_from_playlist(&self, id: i64, position: u32, track_id: i64) -> R<()> {
+        self.library.remove_from_playlist(id, position, track_id)?;
         self.notify(&[LibraryDomain::Playlists]);
         Ok(())
     }
@@ -753,10 +791,10 @@ impl MusicEngine {
         Ok(())
     }
 
-    pub fn import_playlist(&self, path: String, name: Option<String>) -> R<i64> {
-        let id = self.library.import_m3u(&path, name)?;
+    pub fn import_playlist(&self, path: String, name: Option<String>) -> R<PlaylistImport> {
+        let import = self.library.import_m3u(&path, name)?;
         self.notify(&[LibraryDomain::Playlists]);
-        Ok(id)
+        Ok(import)
     }
 
     pub fn export_playlist(&self, id: i64, path: String) -> R<()> {
@@ -768,17 +806,17 @@ impl MusicEngine {
     // ------------------------------------------------------------------
 
     pub fn artwork(&self, art_key: String, size: ArtSize) -> R<Option<Vec<u8>>> {
-        let ext = self.externals.lock().art.get(&art_key).cloned();
-        if let Some(path) = ext {
-            return Ok(self.library.art.get(&art_key, &path, size).map(|a| a.as_ref().clone()));
+        let external = self.external.lock().art_for(&art_key);
+        if let Some(art) = external {
+            return Ok(art.get(size));
         }
         Ok(self.library.artwork(&art_key, size)?)
     }
 
     pub fn palette(&self, art_key: String) -> R<Option<ArtPalette>> {
-        let ext = self.externals.lock().art.get(&art_key).cloned();
-        if let Some(path) = ext {
-            return Ok(self.library.art.palette(&art_key, &path));
+        let external = self.external.lock().art_for(&art_key);
+        if let Some(art) = external {
+            return Ok(art.palette());
         }
         Ok(self.library.palette(&art_key)?)
     }
@@ -812,7 +850,7 @@ impl MusicEngine {
 
     /// Charge (et met en cache) les paroles d'un morceau.
     pub fn lyrics(&self, track: TrackInfo) -> Option<LyricsData> {
-        let key = format!("{}#{}", track.path, track.id);
+        let key = format!("{}#{}#{}", track.path, track.id, track.art_key);
         if let Some((k, d)) = self.lyrics.lock().as_ref() {
             if *k == key {
                 return Some(d.clone());
@@ -884,13 +922,19 @@ impl MusicEngine {
         self.play_tracks(ids, start as u32, false)
     }
 
-    /// Lit un fichier hors bibliothèque (« Ouvrir avec… »).
-    pub fn play_file(&self, path: String) -> R<()> {
-        let (track, item) = external_track(&path)?;
+    /// Lit un fichier hors bibliothèque (« Ouvrir avec… »). `name` : nom du
+    /// document, si `path` ne le donne pas.
+    pub fn play_file(&self, path: String, name: Option<String>) -> R<()> {
+        let count = {
+            let mut ext = self.external.lock();
+            ext.count += 1;
+            ext.count
+        };
+        let (track, item, art) = external_track(&path, name.as_deref(), count)?;
         {
-            let mut ext = self.externals.lock();
-            ext.art.insert(track.art_key.clone(), path.clone());
-            ext.tracks.insert(path, track);
+            let mut ext = self.external.lock();
+            ext.track = Some(track);
+            ext.art = Some(Arc::new(art));
         }
         Ok(self.player.send(Command::Load {
             items: vec![Arc::new(item)],
@@ -958,16 +1002,19 @@ impl MusicEngine {
         Ok(self.player.send(Command::Seek(position_ms.max(0) as f64 / 1000.0))?)
     }
 
-    pub fn jump_to(&self, index: u32) -> R<()> {
-        Ok(self.player.send(Command::JumpTo(index as usize))?)
+    /// Passe à l'entrée `uid` de la file. `keep_paused` : sans relancer la
+    /// lecture si elle est en pause.
+    pub fn jump_to(&self, uid: u64, keep_paused: bool) -> R<()> {
+        Ok(self.player.send(Command::JumpTo { uid, keep_paused })?)
     }
 
-    pub fn remove_from_queue(&self, index: u32) -> R<()> {
-        Ok(self.player.send(Command::Remove(index as usize))?)
+    pub fn remove_from_queue(&self, uid: u64) -> R<()> {
+        Ok(self.player.send(Command::Remove(uid))?)
     }
 
-    pub fn move_in_queue(&self, from: u32, to: u32) -> R<()> {
-        Ok(self.player.send(Command::Move(from as usize, to as usize))?)
+    /// Déplace l'entrée `uid` au rang `to`.
+    pub fn move_in_queue(&self, uid: u64, to: u32) -> R<()> {
+        Ok(self.player.send(Command::Move { uid, to: to as usize })?)
     }
 
     pub fn clear_queue(&self) -> R<()> {
@@ -1007,7 +1054,7 @@ impl MusicEngine {
 
     pub fn snapshot(&self) -> PlayerSnapshot {
         let mut cache = None;
-        build_snapshot(&self.player.shared, &self.library, &self.externals, &mut cache)
+        build_snapshot(&self.player.shared, &self.library, &self.external, &mut cache)
     }
 
     pub fn queue_state(&self) -> QueueState {
@@ -1031,14 +1078,14 @@ impl MusicEngine {
             .into_iter()
             .map(|t| (t.id, t))
             .collect();
-        let ext = self.externals.lock();
+        let ext = self.external.lock();
         let items = slice
             .iter()
             .map(|e| {
                 let t = if e.item.track_id >= 0 {
                     infos.get(&e.item.track_id).cloned()
                 } else {
-                    ext.tracks.get(&e.item.path).cloned()
+                    ext.track_for(&e.item.path)
                 };
                 QueueItem {
                     uid: e.uid,

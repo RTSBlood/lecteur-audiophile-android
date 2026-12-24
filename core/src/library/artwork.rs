@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use image::imageops::FilterType;
@@ -19,6 +19,72 @@ use crate::error::{CoreError, Result};
 
 const FOLDER_NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart", "albumartlarge", "thumb"];
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif"];
+
+/// Pochette prête à l'emploi : les deux tailles en JPEG et la palette.
+struct Rendered {
+    large: Vec<u8>,
+    small: Vec<u8>,
+    palette: ArtPalette,
+}
+
+/// Réduit une image aux deux tailles affichées et en tire la palette.
+fn render(img: &DynamicImage) -> Result<Rendered> {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Err(CoreError::Image("0 × 0".into()));
+    }
+    let scaled = |size: ArtSize, quality: u8| {
+        let px = size.pixels();
+        if w > px || h > px {
+            encode_jpeg(&img.resize(px, px, FilterType::Lanczos3), quality)
+        } else {
+            encode_jpeg(img, quality)
+        }
+    };
+    Ok(Rendered {
+        large: scaled(ArtSize::Grande, 90)?,
+        small: scaled(ArtSize::Miniature, 85)?,
+        palette: compute_palette(img),
+    })
+}
+
+/// Pochette d'un fichier ouvert hors bibliothèque : gardée en mémoire
+/// seulement, le temps que ce fichier est dans la file.
+pub struct ExternalArt {
+    source: Vec<u8>,
+    rendered: OnceLock<Option<Rendered>>,
+}
+
+impl ExternalArt {
+    /// `embedded` : image intégrée au fichier, sinon celle de son dossier.
+    pub fn new(path: &str, embedded: Option<Vec<u8>>) -> Self {
+        let folder = || std::fs::read(folder_image(Path::new(path).parent()?)?).ok();
+        ExternalArt {
+            source: embedded.or_else(folder).unwrap_or_default(),
+            rendered: OnceLock::new(),
+        }
+    }
+
+    fn rendered(&self) -> Option<&Rendered> {
+        self.rendered
+            .get_or_init(|| {
+                let img = image::load_from_memory(&self.source).ok()?;
+                render(&img).ok()
+            })
+            .as_ref()
+    }
+
+    pub fn get(&self, size: ArtSize) -> Option<Vec<u8>> {
+        self.rendered().map(|r| match size {
+            ArtSize::Grande => r.large.clone(),
+            ArtSize::Miniature => r.small.clone(),
+        })
+    }
+
+    pub fn palette(&self) -> Option<ArtPalette> {
+        self.rendered().map(|r| r.palette.clone())
+    }
+}
 
 pub struct ArtworkCache {
     dir: PathBuf,
@@ -205,23 +271,13 @@ impl ArtworkCache {
             std::fs::write(self.none_marker(key), b"")?;
             return Ok(false);
         };
-        let (w, h) = img.dimensions();
-        if w == 0 || h == 0 {
-            return Err(CoreError::Image("image vide".into()));
-        }
-        for size in [ArtSize::Grande, ArtSize::Miniature] {
-            let px = size.pixels();
-            let scaled = if w > px || h > px {
-                img.resize(px, px, FilterType::Lanczos3)
-            } else {
-                img.clone()
-            };
-            let q = if size == ArtSize::Grande { 90 } else { 85 };
+        let r = render(&img)?;
+        for (size, bytes) in [(ArtSize::Grande, &r.large), (ArtSize::Miniature, &r.small)] {
             let tmp = self.dir.join(format!("{key}_{}.tmp", size.suffix()));
-            std::fs::write(&tmp, encode_jpeg(&scaled, q)?)?;
+            std::fs::write(&tmp, bytes)?;
             std::fs::rename(&tmp, self.file(key, size))?;
         }
-        let pal = compute_palette(&img);
+        let pal = r.palette;
         let text = format!(
             "{} {} {} {} {} {}",
             pal.dominant, pal.vibrant, pal.muted, pal.dark, pal.light, pal.is_dark as u8

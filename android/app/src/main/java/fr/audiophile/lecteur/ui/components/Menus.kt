@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,14 +167,14 @@ fun MenuMorceau(t: TrackInfo, onFermer: () -> Unit, nav: NavHostController?, ext
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (t.id >= 0) {
                 ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, tr(R.string.play_next)) {
-                    Moteur.lancer {
+                    Moteur.commander {
                         enqueue(listOf(t.id), true)
                         Moteur.informer(tr(R.string.will_play_next, t.title))
                     }
                     onFermer()
                 }
                 ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, tr(R.string.add_to_queue)) {
-                    Moteur.lancer {
+                    Moteur.commander {
                         enqueue(listOf(t.id), false)
                         Moteur.informer(tr(R.string.added_to_queue, t.title))
                     }
@@ -267,7 +268,7 @@ fun ChoixPlaylist(
     if (nouvelle) {
         DialogueNom(tr(R.string.new_playlist), "", tr(R.string.create)) { nom ->
             if (nom != null) {
-                Moteur.lancer {
+                Moteur.modifier {
                     val id = createPlaylist(nom)
                     ajouter(id)
                     Moteur.informer(tr(R.string.added_to_playlist, nom))
@@ -302,7 +303,7 @@ fun ChoixPlaylist(
                         Modifier
                             .fillMaxWidth()
                             .clickable {
-                                Moteur.lancer {
+                                Moteur.modifier {
                                     ajouter(p.id)
                                     Moteur.informer(tr(R.string.added_to_playlist, p.name))
                                 }
@@ -394,22 +395,22 @@ fun MenuCollection(c: CibleMenu, onFermer: () -> Unit, extra: (@Composable (ferm
             EnteteMenu(c.artKey, c.titre, c.sousTitre, null, if (c.rond) CircleShape else MaterialTheme.shapes.small)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ActionMenu(Icons.Rounded.PlayArrow, tr(R.string.play)) {
-                Moteur.lancer { playCollection(c.ensemble, false) }
+                Moteur.commander { playCollection(c.ensemble, false) }
                 onFermer()
             }
             ActionMenu(Icons.Rounded.Shuffle, tr(R.string.shuffle)) {
-                Moteur.lancer { playCollection(c.ensemble, true) }
+                Moteur.commander { playCollection(c.ensemble, true) }
                 onFermer()
             }
             ActionMenu(Icons.AutoMirrored.Rounded.PlaylistPlay, tr(R.string.play_next)) {
-                Moteur.lancer {
+                Moteur.commander {
                     enqueueCollection(c.ensemble, true)
                     Moteur.informer(tr(R.string.will_play_next, c.titre))
                 }
                 onFermer()
             }
             ActionMenu(Icons.AutoMirrored.Rounded.QueueMusic, tr(R.string.add_to_queue)) {
-                Moteur.lancer {
+                Moteur.commander {
                     enqueueCollection(c.ensemble, false)
                     Moteur.informer(tr(R.string.added_to_queue, c.titre))
                 }
@@ -500,8 +501,7 @@ fun MenuPlaylist(p: PlaylistInfo, gestion: GestionPlaylists, onFermer: () -> Uni
 class GestionPlaylists internal constructor() {
     internal var aRenommer by mutableStateOf<PlaylistInfo?>(null)
     internal var aSupprimer by mutableStateOf<PlaylistInfo?>(null)
-    internal var aExporter: PlaylistInfo? = null
-    internal var lancerExport: (String) -> Unit = {}
+    internal var lancerExport: (PlaylistInfo) -> Unit = {}
 
     fun renommer(p: PlaylistInfo) {
         aRenommer = p
@@ -512,8 +512,7 @@ class GestionPlaylists internal constructor() {
     }
 
     fun exporter(p: PlaylistInfo) {
-        aExporter = p
-        lancerExport("${p.name}.m3u8")
+        lancerExport(p)
     }
 }
 
@@ -521,19 +520,30 @@ class GestionPlaylists internal constructor() {
 fun rememberGestionPlaylists(): GestionPlaylists {
     val ctx = LocalContext.current
     val gestion = remember { GestionPlaylists() }
+    // Playlist en cours d'export : survit à une rotation pendant le choix de
+    // l'emplacement, sans quoi le fichier créé resterait vide.
+    var id by rememberSaveable { mutableStateOf<Long?>(null) }
+    var nom by rememberSaveable { mutableStateOf("") }
     val exporteur = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
-        val p = gestion.aExporter
-        gestion.aExporter = null
-        if (uri == null || p == null) return@rememberLauncherForActivityResult
+        val playlist = id
+        val titre = nom
+        id = null
+        if (uri == null || playlist == null) return@rememberLauncherForActivityResult
         Moteur.lancer {
-            val tmp = File(ctx.cacheDir, "export-${p.id}.m3u8")
-            exportPlaylist(p.id, tmp.absolutePath)
+            val tmp = File(ctx.cacheDir, "export-$playlist.m3u8")
+            exportPlaylist(playlist, tmp.absolutePath)
             ctx.contentResolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } }
             tmp.delete()
-            Moteur.informer(tr(R.string.playlist_exported, p.name))
+            Moteur.informer(tr(R.string.playlist_exported, titre))
         }
     }
-    SideEffect { gestion.lancerExport = { nom -> exporteur.launch(nom) } }
+    SideEffect {
+        gestion.lancerExport = { p ->
+            id = p.id
+            nom = p.name
+            exporteur.launch("${p.name}.m3u8")
+        }
+    }
     return gestion
 }
 
@@ -543,7 +553,7 @@ fun DialoguesPlaylists(gestion: GestionPlaylists, onSupprimee: (Long) -> Unit = 
     gestion.aRenommer?.let { p ->
         DialogueNom(tr(R.string.rename_playlist), p.name, tr(R.string.rename)) { nom ->
             gestion.aRenommer = null
-            if (nom != null) Moteur.lancer { renamePlaylist(p.id, nom) }
+            if (nom != null) Moteur.modifier { renamePlaylist(p.id, nom) }
         }
     }
     gestion.aSupprimer?.let { p ->
@@ -554,7 +564,7 @@ fun DialoguesPlaylists(gestion: GestionPlaylists, onSupprimee: (Long) -> Unit = 
         ) { ok ->
             gestion.aSupprimer = null
             if (ok) {
-                Moteur.lancer { deletePlaylist(p.id) }
+                Moteur.modifier { deletePlaylist(p.id) }
                 onSupprimee(p.id)
             }
         }

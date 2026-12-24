@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Identique à `[workspace.package] version` du Cargo.toml racine.
-        versionCode = 8
-        versionName = "3.5.0"
+        versionCode = 9
+        versionName = "3.6.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

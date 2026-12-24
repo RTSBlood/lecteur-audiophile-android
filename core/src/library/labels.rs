@@ -29,6 +29,21 @@ pub fn badges(lossless: bool, hires: bool, dsd: bool, immersive: &str, channels:
     b
 }
 
+/// Disposition des canaux enregistrée à l'analyse, dans la langue d'alors :
+/// la redonne dans la langue actuelle.
+pub fn layout_label(stored: &str, channels: u32) -> String {
+    for key in ["ch_stereo", "ch_none"] {
+        if crate::i18n::all(key).any(|l| l == stored) {
+            return crate::i18n::t(key).into();
+        }
+    }
+    let n = channels.to_string();
+    if crate::i18n::all("n_channels").any(|l| l.replace("{0}", &n) == stored) {
+        return crate::i18n::tf("n_channels", &[&channels]);
+    }
+    stored.to_string()
+}
+
 pub fn khz_label(rate: u32) -> String {
     let k = rate as f64 / 1000.0;
     if (k - k.round()).abs() < 1e-6 {

@@ -26,7 +26,7 @@ use crate::audio::quality;
 use crate::demux::cue::{self, CueSheet, CueTrack};
 use crate::demux::{Demuxer, ReplayGainInfo, StreamInfo};
 use crate::error::Result;
-use crate::util::{hash_hex, sort_key};
+use crate::util::{folder_sort_key, hash_hex, sort_key};
 
 /// Contexte partagé par les threads d'une analyse : cache des fichiers de
 /// paroles par dossier (un seul parcours du dossier pour tous ses morceaux).
@@ -128,7 +128,10 @@ pub struct ScannedTrack {
 #[derive(Default)]
 struct Tags {
     title: Option<String>,
+    /// Tous les artistes, séparés par des virgules.
     artist: Option<String>,
+    /// Premier artiste, quand il y en a plusieurs.
+    lead_artist: Option<String>,
     album: Option<String>,
     album_artist: Option<String>,
     genre: Option<String>,
@@ -145,10 +148,11 @@ fn clean(s: Option<String>) -> Option<String> {
     s.map(|v| v.trim().trim_matches('\0').to_string()).filter(|v| !v.is_empty())
 }
 
-/// « 2019-05-03 », « 2019 » → 2019.
+/// « 2019-05-03 », « 20190503 », « 03/05/2019 », « 1999/2000 » → l'année.
 pub fn parse_year(s: &str) -> Option<u32> {
-    let digits: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take(4).collect();
-    digits.parse().ok().filter(|y| *y > 1000 && *y < 3000)
+    s.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.get(..4)?.parse().ok())
+        .find(|y| *y > 1000 && *y < 3000)
 }
 
 /// « 3/12 » → 3.
@@ -166,6 +170,21 @@ fn parse_gain(s: &str) -> Option<f32> {
     t.replace(',', ".").parse().ok()
 }
 
+/// Valeur d'un champ que lofty ne connaît pas (Vorbis, APE…), sans tenir
+/// compte de la casse.
+fn unknown_field(tag: &Tag, name: &str) -> Option<String> {
+    let mut items = tag.items();
+    items.find_map(|i| match i.key() {
+        ItemKey::Unknown(k) if k.eq_ignore_ascii_case(name) => clean(i.value().text().map(str::to_string)),
+        _ => None,
+    })
+}
+
+/// Paroles intégrées en texte.
+fn lyrics_of(tag: &Tag) -> Option<String> {
+    clean(tag.get_string(&ItemKey::Lyrics).map(str::to_string)).or_else(|| unknown_field(tag, "UNSYNCEDLYRICS"))
+}
+
 /// Étiquettes d'un fichier lu par lofty.
 fn tags_of(tagged: &TaggedFile) -> Tags {
     let mut out = Tags::default();
@@ -177,28 +196,43 @@ fn tags_of(tagged: &TaggedFile) -> Tags {
     };
     for tag in tags {
         let s = |k: ItemKey| clean(tag.get_string(&k).map(|v| v.to_string()));
+        // Une étiquette peut avoir plusieurs valeurs (deux artistes, deux
+        // genres) : toutes sont gardées, une fois chacune.
+        let all = |k: ItemKey| {
+            let mut v: Vec<String> = Vec::new();
+            for x in tag.get_strings(&k).filter_map(|x| clean(Some(x.to_string()))) {
+                if !v.contains(&x) {
+                    v.push(x);
+                }
+            }
+            v
+        };
+        let joined = |k: ItemKey| Some(all(k).join(", ")).filter(|v| !v.is_empty());
         if out.title.is_none() {
             out.title = clean(tag.title().map(|v| v.to_string()));
         }
         if out.artist.is_none() {
-            out.artist = clean(tag.artist().map(|v| v.to_string()));
+            out.artist = joined(ItemKey::TrackArtist);
+            out.lead_artist = Some(all(ItemKey::TrackArtist)).filter(|v| v.len() > 1).map(|v| v[0].clone());
         }
         if out.album.is_none() {
             out.album = clean(tag.album().map(|v| v.to_string()));
         }
         if out.genre.is_none() {
-            out.genre = clean(tag.genre().map(|v| v.to_string()));
+            out.genre = joined(ItemKey::Genre);
         }
         if out.album_artist.is_none() {
-            out.album_artist = s(ItemKey::AlbumArtist);
+            out.album_artist = joined(ItemKey::AlbumArtist).or_else(|| unknown_field(tag, "ALBUM ARTIST"));
         }
         if out.composer.is_none() {
-            out.composer = s(ItemKey::Composer);
+            out.composer = joined(ItemKey::Composer);
         }
         if out.year.is_none() {
             out.year = s(ItemKey::Year)
                 .or_else(|| s(ItemKey::RecordingDate))
                 .or_else(|| s(ItemKey::OriginalReleaseDate))
+                // ID3v2.3 : dates lues telles quelles (`guard_lofty`).
+                .or_else(|| unknown_field(tag, "TYER"))
                 .and_then(|v| parse_year(&v));
         }
         if out.track.is_none() {
@@ -227,7 +261,7 @@ fn tags_of(tagged: &TaggedFile) -> Tags {
             out.has_art = !tag.pictures().is_empty();
         }
         if !out.has_lyrics {
-            out.has_lyrics = s(ItemKey::Lyrics).is_some();
+            out.has_lyrics = lyrics_of(tag).is_some();
         }
     }
     out
@@ -271,10 +305,16 @@ fn tech_from(props: &FileProperties, codec: &str, label: &str, container: &str, 
 }
 
 /// Appelle lofty en interceptant ses paniques : la version 0.21 en déclenche
-/// sur des fichiers valides (Opus de plus de 8 canaux) comme abîmés (date
-/// ID3 coupée au milieu d'un caractère). FFmpeg prend alors le relais.
-fn guard_lofty<T>(path: &Path, f: impl FnOnce() -> Option<T>) -> Option<T> {
-    std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+/// sur des fichiers valides (Opus de plus de 8 canaux). FFmpeg prend alors le
+/// relais.
+///
+/// Les dates ID3v2.3 sont lues telles quelles : en les convertissant, lofty
+/// refuse toute l'étiquette pour une année mal écrite (« 03/05 »), et panique
+/// si la date coupe un caractère. `tags_of` lit l'année dans `TYER`.
+fn guard_lofty<T>(path: &Path, f: impl FnOnce(ParseOptions) -> Option<T>) -> Option<T> {
+    let mut opts = ParseOptions::new();
+    opts.implicit_conversions(false);
+    std::panic::catch_unwind(AssertUnwindSafe(|| f(opts))).unwrap_or_else(|_| {
         log::warn!("lofty a échoué sur {} : repli sur FFmpeg", path.display());
         None
     })
@@ -284,12 +324,11 @@ fn guard_lofty<T>(path: &Path, f: impl FnOnce() -> Option<T>) -> Option<T> {
 /// entièrement, caractéristiques techniques (sans ouvrir FFmpeg). `None` en
 /// second élément : FFmpeg reste nécessaire (Dolby/DTS, DSD, Matroska,
 /// ADPCM…).
-fn lofty_read(path: &Path) -> Option<(Tags, Option<TechInfo>)> {
+fn lofty_read(path: &Path, opts: ParseOptions) -> Option<(Tags, Option<TechInfo>)> {
     let file = std::fs::File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let ft = Probe::new(&mut reader).guess_file_type().ok()?.file_type()?;
     reader.seek(SeekFrom::Start(0)).ok()?;
-    let opts = ParseOptions::new();
     let (tagged, tech): (TaggedFile, Option<TechInfo>) = match ft {
         FileType::Mp4 => {
             let f = Mp4File::read_from(&mut reader, opts).ok()?;
@@ -388,12 +427,11 @@ fn lofty_read(path: &Path) -> Option<(Tags, Option<TechInfo>)> {
 
 /// Étiquettes seules (pochette, paroles), sans analyse du flux audio.
 fn lofty_tags(path: &Path) -> Option<TaggedFile> {
-    guard_lofty(path, || {
-        Probe::open(path)
-            .ok()?
-            .options(ParseOptions::new().read_properties(false))
-            .read()
-            .ok()
+    guard_lofty(path, |mut opts| {
+        opts.read_properties(false);
+        // D'après le contenu : l'extension (.oga, .mpga, .bwf…) ne dit pas
+        // toujours le format à lofty.
+        Probe::open(path).ok()?.options(opts).guess_file_type().ok()?.read().ok()
     })
 }
 
@@ -421,14 +459,7 @@ pub fn embedded_picture(path: &Path) -> Option<Vec<u8>> {
 /// Paroles intégrées en texte (USLT, ©lyr, LYRICS…).
 pub fn embedded_lyrics(path: &Path) -> Option<String> {
     let tagged = lofty_tags(path)?;
-    for tag in tagged.tags() {
-        if let Some(l) = tag.get_string(&ItemKey::Lyrics) {
-            if !l.trim().is_empty() {
-                return Some(l.to_string());
-            }
-        }
-    }
-    None
+    tagged.tags().iter().find_map(lyrics_of)
 }
 
 fn ff_tag(tags: &[(String, String)], keys: &[&str]) -> Option<String> {
@@ -512,7 +543,11 @@ fn finish_keys(t: &mut ScannedTrack) {
     };
     t.sort_title = sort_key(&t.title);
     t.sort_artist = sort_key(&group_artist);
-    t.sort_album = sort_key(if t.album.is_empty() { &t.folder } else { &t.album });
+    t.sort_album = if t.album.is_empty() {
+        folder_sort_key(&t.folder)
+    } else {
+        sort_key(&t.album)
+    };
 }
 
 /// Analyse un fichier audio complet. lofty fournit les étiquettes et, pour
@@ -521,7 +556,7 @@ fn finish_keys(t: &mut ScannedTrack) {
 /// (`avformat_find_stream_info`, beaucoup plus coûteux) n'est ouvert que
 /// pour les autres (Dolby, DTS, DSD, Matroska…).
 pub fn scan_file(path: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Result<ScannedTrack> {
-    let (lt, fast) = match guard_lofty(path, || lofty_read(path)) {
+    let (lt, fast) = match guard_lofty(path, |opts| lofty_read(path, opts)) {
         Some((tags, tech)) => (tags, tech),
         None => (Tags::default(), None),
     };
@@ -563,6 +598,9 @@ pub fn scan_file(path: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Resul
     t.album_artist = lt
         .album_artist
         .or_else(|| ff_tag(&fft, &["album_artist", "albumartist", "album artist"]))
+        // Plusieurs artistes sans artiste d'album : l'album reste classé sous
+        // le premier, avec les titres qu'il signe seul.
+        .or(lt.lead_artist)
         .unwrap_or_default();
     t.genre = lt.genre.or_else(|| ff_tag(&fft, &["genre"])).unwrap_or_default();
     t.composer = lt.composer.or_else(|| ff_tag(&fft, &["composer"])).unwrap_or_default();
@@ -609,6 +647,9 @@ fn apply_sheet(t: &mut ScannedTrack, sheet: &CueSheet, ct: &CueTrack) {
     if let Some(y) = sheet.date.as_deref().and_then(parse_year) {
         t.year = y;
     }
+    if sheet.disc > 0 {
+        t.disc_no = sheet.disc;
+    }
     t.track_no = ct.number;
 }
 
@@ -641,10 +682,11 @@ pub fn scan_cue(sheet: &CueSheet, audio: &Path, mtime: i64, size: i64, ctx: &Sca
         let mut t = base.clone();
         t.cue_index = cue_index;
         apply_sheet(&mut t, sheet, ct);
-        t.title = ct.title.clone().unwrap_or_else(|| format!("Piste {}", ct.number));
+        t.title = ct.title.clone().unwrap_or_else(|| crate::i18n::tf("cue_track", &[&ct.number]));
         t.start_ms = start_ms;
         t.end_ms = end_ms;
-        t.duration_ms = end_ms.unwrap_or(file_dur) - start_ms;
+        // Fichier plus court que sa feuille : durée nulle, jamais négative.
+        t.duration_ms = (end_ms.unwrap_or(file_dur) - start_ms).max(0);
         t.rg.track_gain = None;
         t.rg.track_peak = None;
         finish_keys(&mut t);
@@ -660,6 +702,10 @@ mod tests {
     #[test]
     fn parsers() {
         assert_eq!(parse_year("2019-05-03"), Some(2019));
+        assert_eq!(parse_year("20190503"), Some(2019));
+        assert_eq!(parse_year("03/05/2019"), Some(2019));
+        assert_eq!(parse_year("1999/2000"), Some(1999));
+        assert_eq!(parse_year("03/05"), None);
         assert_eq!(parse_index("3/12"), Some(3));
         assert_eq!(parse_gain("-6.54 dB"), Some(-6.54));
         assert_eq!(parse_gain("+1,20 dB"), Some(1.2));

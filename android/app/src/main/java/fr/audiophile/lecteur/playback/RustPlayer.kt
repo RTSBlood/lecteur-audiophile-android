@@ -34,9 +34,11 @@ import kotlinx.coroutines.launch
  * morceau courant : une file de 10 000 morceaux ne crée jamais 10 000
  * éléments Media3, et la fenêtre n'est relue que lorsque la file change ou
  * que le morceau courant s'approche de ses bords.
+ *
+ * `onPause` : pause demandée depuis une commande externe (casque, notification…).
  */
 @UnstableApi
-class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
+class RustPlayer(looper: Looper, private val onPause: () -> Unit) : SimpleBasePlayer(looper) {
 
     private companion object {
         const val RAYON = 20
@@ -53,6 +55,19 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
     private var pochetteCle: String? = null
     private var pochette: ByteArray? = null
     private var chargement: Job? = null
+
+    /**
+     * Pause imposée par Android (appel), à la fin de laquelle la lecture
+     * reprendra. Annoncée à Media3 comme une interruption et non comme une
+     * pause : le service reste au premier plan, sans quoi le système pourrait
+     * arrêter l'application pendant un long appel.
+     */
+    var interrompu = false
+        set(v) {
+            if (field == v) return
+            field = v
+            invalidateState()
+        }
 
     private val commandes = Player.Commands.Builder()
         .addAll(
@@ -178,6 +193,7 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
         val s = etat
         val index = (indexCourant() - fenetreDebut).coerceIn(0, (playlist.size - 1).coerceAtLeast(0))
         val enLecture = s?.status == PlaybackStatus.LECTURE || s?.status == PlaybackStatus.CHARGEMENT
+        val interruption = interrompu && s?.status == PlaybackStatus.PAUSE
         val etatLecture = when {
             playlist.isEmpty() || s == null -> Player.STATE_IDLE
             s.status == PlaybackStatus.CHARGEMENT -> Player.STATE_BUFFERING
@@ -187,7 +203,11 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
         }
         val builder = State.Builder()
             .setAvailableCommands(commandes)
-            .setPlayWhenReady(enLecture, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(enLecture || interruption, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackSuppressionReason(
+                if (interruption) Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+                else Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            )
             .setPlaybackState(etatLecture)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -217,14 +237,16 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
     private fun fait(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        Moteur.lancer { if (playWhenReady) play() else pause() }
+        if (!playWhenReady) onPause()
+        Moteur.commander { if (playWhenReady) play() else pause() }
         return fait()
     }
 
     override fun handlePrepare(): ListenableFuture<*> = fait()
 
     override fun handleStop(): ListenableFuture<*> {
-        Moteur.lancer { pause() }
+        onPause()
+        Moteur.commander { pause() }
         return fait()
     }
 
@@ -234,16 +256,15 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        val debut = fenetreDebut
-        Moteur.lancer {
+        // L'entrée visée, d'après la fenêtre que voit le contrôleur.
+        val cible = fenetre.getOrNull(mediaItemIndex)?.uid
+        Moteur.commander {
             when (seekCommand) {
                 Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> next()
                 Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> previous()
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> seek(positionMs.coerceAtLeast(0))
                 else -> {
-                    val cible = debut + mediaItemIndex
-                    val courant = Moteur.etat.value?.queueIndex?.toInt()
-                    if (mediaItemIndex >= 0 && cible != courant) jumpTo(cible.toUInt())
+                    if (cible != null && cible != Moteur.etat.value?.currentUid) jumpTo(cible, true)
                     if (positionMs > 0 && positionMs != C.TIME_UNSET) seek(positionMs)
                 }
             }
@@ -252,12 +273,12 @@ class RustPlayer(looper: Looper) : SimpleBasePlayer(looper) {
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
-        Moteur.lancer { setShuffle(shuffleModeEnabled) }
+        Moteur.commander { setShuffle(shuffleModeEnabled) }
         return fait()
     }
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
-        Moteur.lancer {
+        Moteur.commander {
             setRepeat(
                 when (repeatMode) {
                     Player.REPEAT_MODE_ALL -> RepeatMode.TOUT

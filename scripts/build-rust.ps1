@@ -19,7 +19,19 @@ if (-not $env:ANDROID_NDK_HOME) {
     if (-not (Test-Path $ndkRacine)) {
         throw "NDK introuvable. Installez-le depuis Android Studio (SDK Manager > SDK Tools > NDK) ou définissez ANDROID_NDK_HOME."
     }
-    $env:ANDROID_NDK_HOME = (Get-ChildItem $ndkRacine | Sort-Object Name -Descending | Select-Object -First 1).FullName
+    # Version choisie par le projet, et non la plus récente installée : un NDK
+    # plus neuf peut refuser les bibliothèques FFmpeg déjà compilées.
+    $gradle = Get-Content (Join-Path $racine "android\app\build.gradle.kts") -Raw
+    $version = if ($gradle -match 'ndkVersion\s*=\s*"([^"]+)"') { $Matches[1] } else { "" }
+    if ($version -and (Test-Path (Join-Path $ndkRacine $version))) {
+        $env:ANDROID_NDK_HOME = Join-Path $ndkRacine $version
+    } else {
+        $dernier = Get-ChildItem $ndkRacine -Directory | Where-Object { $_.Name -as [version] } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        if (-not $dernier) { throw "Aucun NDK dans $ndkRacine : installez la version $version depuis Android Studio." }
+        Write-Warning "NDK $version (version du projet) absent : utilisation de $($dernier.Name)."
+        $env:ANDROID_NDK_HOME = $dernier.FullName
+    }
 }
 Write-Host "NDK : $env:ANDROID_NDK_HOME"
 # bindgen (liaisons FFmpeg) a besoin de libclang.dll (LLVM ou paquet PyPI

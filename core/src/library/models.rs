@@ -130,6 +130,17 @@ pub struct PlaylistInfo {
     pub modified: i64,
 }
 
+/// Résultat d'un import M3U.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PlaylistImport {
+    /// Playlist créée ; aucune si aucun titre n'a été trouvé.
+    pub id: Option<i64>,
+    pub name: String,
+    /// Titres du fichier retrouvés dans la bibliothèque, sur `total`.
+    pub found: u32,
+    pub total: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SearchResults {
     pub tracks: Vec<TrackInfo>,

@@ -5,6 +5,7 @@ import fr.audiophile.lecteur.tr
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
@@ -17,6 +18,8 @@ import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.playback.PlaybackService
 import fr.audiophile.lecteur.ui.theme.LecteurTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** Fichier ouvert via « Ouvrir avec » : le descripteur reste ouvert pendant la lecture. */
 object FichierExterne {
@@ -59,7 +62,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         controleur?.let { MediaController.releaseFuture(it) }
         controleur = null
-        Moteur.lancer { saveSession() }
+        Moteur.sauverSession()
         super.onStop()
     }
 
@@ -71,18 +74,31 @@ class MainActivity : ComponentActivity() {
         // Demande traitée : la même ne doit plus jamais relancer le fichier.
         intent.action = Intent.ACTION_MAIN
         when (uri.scheme) {
-            "file" -> uri.path?.let { p -> Moteur.lancer { playFile(p) } }
-            "content" -> {
-                val pfd = try {
-                    contentResolver.openFileDescriptor(uri, "r")
-                } catch (e: Exception) {
-                    Moteur.signalerErreur(tr(R.string.cannot_open_file, e.message))
-                    null
-                } ?: return
-                FichierExterne.descripteur?.close()
-                FichierExterne.descripteur = pfd
-                Moteur.lancer { playFile("/proc/self/fd/${pfd.fd}") }
+            "file" -> uri.path?.let { p -> Moteur.commander { playFile(p, null) } }
+            // Hors du fil d'affichage : un document en ligne peut tarder.
+            "content" -> Moteur.scope.launch(Dispatchers.IO) { ouvrirDocument(uri) }
+        }
+    }
+
+    private fun ouvrirDocument(uri: Uri) {
+        val pfd = try {
+            contentResolver.openFileDescriptor(uri, "r")
+        } catch (e: Exception) {
+            Moteur.signalerErreur(tr(R.string.cannot_open_file, e.message))
+            null
+        } ?: return
+        val nom = nomDuDocument(this, uri)
+        Moteur.commander {
+            try {
+                playFile("/proc/self/fd/${pfd.fd}", nom)
+            } catch (e: Exception) {
+                pfd.close()
+                throw e
             }
+            // Le moteur lit par sa propre copie du descripteur ; celui-ci reste
+            // ouvert pour rouvrir le morceau (répétition, autre sortie).
+            FichierExterne.descripteur?.close()
+            FichierExterne.descripteur = pfd
         }
     }
 }

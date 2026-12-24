@@ -56,6 +56,8 @@ import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.core.TrackSet
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.Badges
+import fr.audiophile.lecteur.ui.components.BibliothequeVide
+import fr.audiophile.lecteur.ui.components.Chargement
 import fr.audiophile.lecteur.ui.components.EtatVide
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.MargeEcran
@@ -105,13 +107,18 @@ private fun BoutonOptions(onClick: () -> Unit) {
 fun EcranAlbum(cle: String) {
     val nav = LocalNav.current
     val album = donnees<AlbumInfo?>(null, Domaines.MORCEAUX, cle) { album(cle) }
-    val morceaux = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, cle) { albumTracks(cle) }
+    val charges = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, cle) { albumTracks(cle) }
+    val morceaux = charges.orEmpty()
     val plusieursDisques = remember(morceaux) { morceaux.map { it.discNo }.distinct().size > 1 }
     val compact = paysageCompact()
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         BarreRetour(album?.title ?: "") {
             if (album != null) BoutonOptions { menu = true }
+        }
+        if (charges == null) {
+            Chargement()
+            return@Column
         }
         val infos: @Composable (Alignment.Horizontal, TextAlign) -> Unit = { alignement, texte ->
             Column(horizontalAlignment = alignement) {
@@ -263,12 +270,17 @@ fun EcranArtiste(nom: String) {
 
 @Composable
 fun EcranGenre(nom: String) {
-    val morceaux = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, nom) { genreTracks(nom) }
+    val charges = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, nom) { genreTracks(nom) }
+    val morceaux = charges.orEmpty()
     var menu by remember { mutableStateOf(false) }
     val resume = "${trn(R.plurals.n_tracks, morceaux.size)} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}"
     Column(Modifier.fillMaxSize()) {
         BarreRetour(nom) {
             if (morceaux.isNotEmpty()) BoutonOptions { menu = true }
+        }
+        if (charges == null) {
+            Chargement()
+            return@Column
         }
         ListeMorceaux(morceaux, ListContext.COLLECTION, entete = {
             item {
@@ -309,9 +321,9 @@ fun ContenuDossier(chemin: String?) {
     val haptique = LocalHapticFeedback.current
     var menu by remember { mutableStateOf<FolderEntry?>(null) }
     val liste = donnees<FolderListing?>(null, Domaines.MORCEAUX, chemin) { folder(chemin) }
-    val l = liste ?: return
+    val l = liste ?: return Chargement()
     if (l.folders.isEmpty() && l.tracks.isEmpty()) {
-        EtatVide(Icons.Rounded.FolderOpen, tr(R.string.empty_folder), tr(R.string.empty_folder_text))
+        BibliothequeVide(Icons.Rounded.FolderOpen, tr(R.string.empty_folder), tr(R.string.empty_folder_text))
         return
     }
     ListeMorceaux(l.tracks, ListContext.COLLECTION, numeros = false, entete = {
@@ -331,7 +343,7 @@ fun ContenuDossier(chemin: String?) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     IconButton(onClick = {
-                        Moteur.lancer { playCollection(TrackSet.Dossier(chemin), false) }
+                        Moteur.commander { playCollection(TrackSet.Dossier(chemin), false) }
                     }) { Icon(Icons.Rounded.PlayArrow, tr(R.string.play_whole_folder)) }
                 }
             }
@@ -378,12 +390,17 @@ fun EcranPlaylistIntelligente(type: SmartPlaylist) {
         SmartPlaylist.PLUS_ECOUTES, SmartPlaylist.JAMAIS_ECOUTES, SmartPlaylist.A_REDECOUVRIR -> Domaines.HISTORIQUE
         else -> Domaines.MORCEAUX
     }
-    val morceaux = donnees(emptyList<TrackInfo>(), domaines, type) { smartPlaylist(type) }
+    val charges = donnees(emptyList<TrackInfo>(), domaines, type) { smartPlaylist(type) }
+    val morceaux = charges.orEmpty()
     val titre = TITRES_INTELLIGENTS[type] ?: ""
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         BarreRetour(titre) {
             if (morceaux.isNotEmpty()) BoutonOptions { menu = true }
+        }
+        if (charges == null) {
+            Chargement()
+            return@Column
         }
         if (morceaux.isEmpty()) {
             EtatVide(Icons.Rounded.FolderOpen, tr(R.string.empty_list), tr(R.string.empty_list_text))

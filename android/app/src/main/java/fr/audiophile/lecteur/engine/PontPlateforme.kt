@@ -63,6 +63,7 @@ class PontPlateforme(private val context: Context) : PlatformBridge {
     }
 
     override fun prepareOutput(request: OutputRequest): PreparedOutput {
+        Capacites.reverifier()
         if (Build.VERSION.SDK_INT < 34 || request.content == OutputContent.PASSTHROUGH) return neutre
         val am = context.getSystemService(AudioManager::class.java)
         val usb = Capacites.sortieUsb(context) ?: return neutre

@@ -15,7 +15,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.R
-import fr.audiophile.lecteur.core.MusicEngine
 import fr.audiophile.lecteur.core.PlaybackStatus
 import fr.audiophile.lecteur.engine.Capacites
 import fr.audiophile.lecteur.engine.Moteur
@@ -43,6 +42,9 @@ class PlaybackService : MediaSessionService() {
         /** Sauvegarde régulière de la position pendant la lecture (HyperOS
          *  peut arrêter l'application sans prévenir). */
         const val SAUVEGARDE_MS = 20_000L
+
+        /** Délai laissé à la lecture pour revenir après un appel. */
+        const val REPRISE_MAX_MS = 5_000L
     }
 
     private var session: MediaSession? = null
@@ -54,13 +56,19 @@ class PlaybackService : MediaSessionService() {
 
     /** Lecture à reprendre quand Android rendra le son (appel en cours…). */
     private var repriseApresPerte = false
+        set(v) {
+            field = v
+            // Media3 garde alors le service au premier plan.
+            player.interrompu = v
+        }
+
+    /** Android a repris le son pour un moment et ne l'a pas encore rendu. */
+    private var interruption = false
 
     /** Casque utilisé au moment de l'interruption. */
     private var casqueAvantPerte: String? = null
 
-    @Volatile
     private var attenue = false
-    private val verrouAttenuation = Any()
     private var bruitEnregistre = false
     private var sauvegarde: Job? = null
 
@@ -69,7 +77,7 @@ class PlaybackService : MediaSessionService() {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 // Débranché pendant un appel : ne pas reprendre sur le haut-parleur.
                 repriseApresPerte = false
-                Moteur.lancer { pause() }
+                Moteur.commander { pause() }
                 majSurveillanceCasque()
             }
         }
@@ -79,56 +87,70 @@ class PlaybackService : MediaSessionService() {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 aLeFocus = true
+                interruption = false
                 attenuer(false)
                 val casque = casqueAvantPerte
-                val reprendre = repriseApresPerte && (casque == null || Capacites.estBranche(this, casque))
-                repriseApresPerte = false
-                if (reprendre) Moteur.lancer { play() } else majSurveillanceCasque()
+                if (repriseApresPerte && (casque == null || Capacites.estBranche(this, casque))) {
+                    Moteur.commander { play() }
+                    // La reprise reste annoncée jusqu'au retour effectif de la
+                    // lecture : le service ne quitte pas le premier plan
+                    // entre-temps. Pas au-delà, si elle échoue.
+                    scope.launch {
+                        delay(REPRISE_MAX_MS)
+                        if (!interruption) annulerReprise()
+                    }
+                } else {
+                    annulerReprise()
+                }
             }
             // L'atténuation est faite par le moteur (appliquée en temps réel,
             // y compris en sortie exclusive ou bit-perfect où le système ne
             // peut pas atténuer lui-même).
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> attenuer(true)
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                repriseApresPerte = Moteur.etat.value?.status == PlaybackStatus.LECTURE
-                casqueAvantPerte = if (repriseApresPerte) Capacites.casqueActif(this) else null
-                Moteur.lancer { pause() }
+                interruption = true
+                // Seconde interruption avant la fin de la première : la
+                // lecture est déjà en pause, la reprise prévue reste due.
+                if (enLecture(Moteur.etat.value?.status)) {
+                    repriseApresPerte = true
+                    casqueAvantPerte = Capacites.casqueActif(this)
+                }
+                Moteur.commander { pause() }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 aLeFocus = false
+                interruption = false
                 repriseApresPerte = false
                 // Perte définitive : le signal de retour du son ne viendra pas.
                 // La pause d'abord, pour ne pas remonter le volume avant elle.
-                attenue = false
-                Moteur.lancer {
-                    pause()
-                    transmettreAttenuation()
-                }
+                Moteur.commander { pause() }
+                attenuer(false)
                 majSurveillanceCasque()
             }
         }
     }
 
-    /**
-     * Atténuation pendant une notification. Les commandes partent sur des fils
-     * indépendants : chacune transmet le dernier état voulu, si bien que
-     * l'ordre d'arrivée est sans effet.
-     */
+    /** Atténuation pendant une notification. */
     private fun attenuer(oui: Boolean) {
         if (attenue == oui) return
         attenue = oui
-        Moteur.lancer { transmettreAttenuation() }
+        Moteur.commander { setDucking(oui) }
     }
 
-    private fun MusicEngine.transmettreAttenuation() = synchronized(verrouAttenuation) { setDucking(attenue) }
+    /** Pause demandée (casque, montre, voiture…) ou reprise devenue impossible. */
+    private fun annulerReprise() {
+        if (repriseApresPerte) repriseApresPerte = false
+        majSurveillanceCasque()
+    }
+
+    private fun enLecture(s: PlaybackStatus?) = s == PlaybackStatus.LECTURE || s == PlaybackStatus.CHARGEMENT
 
     /**
      * Surveille le débranchement du casque pendant la lecture, et aussi
      * pendant une interruption (appel) après laquelle elle doit reprendre.
      */
     private fun majSurveillanceCasque() {
-        val joue = dernierStatut == PlaybackStatus.LECTURE || dernierStatut == PlaybackStatus.CHARGEMENT
-        val utile = joue || repriseApresPerte
+        val utile = enLecture(dernierStatut) || repriseApresPerte
         if (utile == bruitEnregistre) return
         if (utile) {
             ContextCompat.registerReceiver(
@@ -150,7 +172,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AudioManager::class.java)
-        player = RustPlayer(mainLooper)
+        player = RustPlayer(mainLooper, onPause = ::annulerReprise)
 
         val ouvrir = PendingIntent.getActivity(
             this,
@@ -183,9 +205,12 @@ class PlaybackService : MediaSessionService() {
     private var dernierStatut: PlaybackStatus? = null
 
     private fun gererStatut(status: PlaybackStatus?) {
-        val joue = status == PlaybackStatus.LECTURE || status == PlaybackStatus.CHARGEMENT
-        val jouait = dernierStatut == PlaybackStatus.LECTURE || dernierStatut == PlaybackStatus.CHARGEMENT
+        val joue = enLecture(status)
+        val jouait = enLecture(dernierStatut)
         dernierStatut = status
+        // Lecture revenue, par la reprise prévue ou à la demande de
+        // l'utilisateur pendant l'interruption : plus rien à reprendre.
+        if (joue && (!jouait || !interruption)) repriseApresPerte = false
         if (joue && !aLeFocus) {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(Capacites.attributsMusique)
@@ -195,24 +220,25 @@ class PlaybackService : MediaSessionService() {
             focusRequest = req
             aLeFocus = audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             // Son accordé de nouveau : une atténuation antérieure ne vaut plus.
-            if (aLeFocus) attenuer(false) else Moteur.lancer { pause() }
+            if (aLeFocus) attenuer(false) else Moteur.commander { pause() }
         }
         if (status == PlaybackStatus.ARRET || status == PlaybackStatus.TERMINE) {
             focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
             aLeFocus = false
             // Son rendu à Android : plus aucun signal de retour n'est attendu.
+            interruption = false
             repriseApresPerte = false
             attenuer(false)
         }
         majSurveillanceCasque()
         // Session : à l'arrêt de la lecture (une seule fois), puis
         // régulièrement pendant la lecture.
-        if (jouait && !joue) Moteur.lancer { saveSession() }
+        if (jouait && !joue) Moteur.sauverSession()
         if (joue && sauvegarde?.isActive != true) {
             sauvegarde = scope.launch {
                 while (isActive) {
                     delay(SAUVEGARDE_MS)
-                    Moteur.lancer { saveSession() }
+                    Moteur.sauverSession()
                 }
             }
         } else if (!joue) {
@@ -224,14 +250,13 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val s = Moteur.etat.value?.status
-        if (s != PlaybackStatus.LECTURE && s != PlaybackStatus.CHARGEMENT) {
+        if (!enLecture(Moteur.etat.value?.status) && !repriseApresPerte) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
-        Moteur.lancer { saveSession() }
+        Moteur.sauverSession()
         // Le moteur survit au service.
         attenuer(false)
         if (bruitEnregistre) {

@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,37 +35,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.ui.components.activite
 import java.io.File
-
-/** Convertit un dossier choisi via le sélecteur système en chemin de fichiers. */
-fun cheminDepuisArbre(uri: Uri): String? {
-    val id = try {
-        DocumentsContract.getTreeDocumentId(uri)
-    } catch (e: Exception) {
-        return null
-    }
-    val parts = id.split(":", limit = 2)
-    val volume = parts.getOrNull(0) ?: return null
-    val relatif = parts.getOrNull(1).orEmpty()
-    val base = if (volume.equals("primary", ignoreCase = true)) {
-        Environment.getExternalStorageDirectory().absolutePath
-    } else {
-        "/storage/$volume"
-    }
-    return if (relatif.isEmpty()) base else "$base/$relatif"
-}
 
 fun dossierMusiqueParDefaut(): String =
     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath
@@ -78,6 +64,15 @@ fun accesCompletAccorde(): Boolean =
 fun intentionAccesComplet(ctx: Context): Intent =
     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
 
+private fun intentionReglagesApplication(ctx: Context): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+
+/** Android affichera-t-il encore la demande d'accès à la musique ? */
+private fun peutRedemander(ctx: Context): Boolean {
+    val activite = ctx.activite() ?: return true
+    return ActivityCompat.shouldShowRequestPermissionRationale(activite, permissionMusique())
+}
+
 @Composable
 fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) {
     val ctx = LocalContext.current
@@ -88,11 +83,24 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
         val defaut = dossierMusiqueParDefaut()
         if (File(defaut).isDirectory) dossiers += defaut
     }
+    // Après deux refus, Android n'affiche plus la demande : seuls les réglages
+    // de l'application permettent encore d'accorder l'accès.
+    var refusDefinitif by rememberSaveable { mutableStateOf(false) }
+    var dossierRefuse by rememberSaveable { mutableStateOf(false) }
     val demande = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         onAutorise()
+        refusDefinitif = !accesMusiqueAccorde(ctx) && !peutRedemander(ctx)
+    }
+    // L'accès a pu être accordé dans les réglages.
+    LifecycleResumeEffect(Unit) {
+        onAutorise()
+        onPauseOrDispose { }
     }
     val choixDossier = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { cheminDepuisArbre(it) }?.let { if (it !in dossiers) dossiers += it }
+        if (uri == null) return@rememberLauncherForActivityResult
+        val chemin = cheminDepuisArbre(uri)
+        dossierRefuse = chemin == null
+        if (chemin != null && chemin !in dossiers) dossiers += chemin
     }
 
     Column(
@@ -126,6 +134,12 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
                 Spacer(Modifier.height(12.dp))
                 if (autorise) {
                     Text(tr(R.string.access_granted), color = MaterialTheme.colorScheme.primary)
+                } else if (refusDefinitif) {
+                    Text(tr(R.string.access_denied_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { ctx.startActivity(intentionReglagesApplication(ctx)) }) { Text(tr(R.string.open_app_settings)) }
+                    // Demande seulement fermée, sans réponse : elle peut encore s'afficher.
+                    TextButton(onClick = { demande.launch(permissionsAudio()) }) { Text(tr(R.string.allow_access)) }
                 } else {
                     Button(onClick = { demande.launch(permissionsAudio()) }) { Text(tr(R.string.allow_access)) }
                 }
@@ -150,6 +164,10 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
                         Text(d, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         IconButton(onClick = { dossiers.remove(d) }) { Icon(Icons.Rounded.Close, tr(R.string.remove)) }
                     }
+                }
+                if (dossierRefuse) {
+                    Text(tr(R.string.folder_unusable), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(4.dp))
                 }
                 OutlinedButton(onClick = { choixDossier.launch(null) }) {
                     Icon(Icons.Rounded.CreateNewFolder, null)
@@ -185,7 +203,7 @@ fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) 
                 enabled = autorise && dossiers.isNotEmpty(),
                 onClick = {
                     val liste = dossiers.toList()
-                    Moteur.lancer {
+                    Moteur.modifier {
                         setLibraryFolders(liste)
                         putSetting("bienvenue_terminee", "1")
                         startScan(false)

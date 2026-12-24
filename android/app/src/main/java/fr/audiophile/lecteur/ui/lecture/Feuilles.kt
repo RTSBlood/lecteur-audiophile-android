@@ -66,7 +66,6 @@ import fr.audiophile.lecteur.core.OutputKind
 import fr.audiophile.lecteur.core.QueueItem
 import fr.audiophile.lecteur.core.SignalPath
 import fr.audiophile.lecteur.core.SignalQuality
-import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.engine.CacheFile
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.engine.elementFile
@@ -111,9 +110,16 @@ fun FeuilleFile(onFermer: () -> Unit) {
     val version = etatFile?.version
     val liste = rememberLazyListState()
     val reorg = rememberEtatReorganisation(liste, longueur, version) { de, vers ->
-        Moteur.lancer { moveInQueue(de.toUInt(), vers.toUInt()) }
+        CacheFile.enMemoire(de)?.let { q -> Moteur.commander { moveInQueue(q.uid, vers.toUInt()) } }
     }
-    var menu by remember { mutableStateOf<Pair<Int, TrackInfo>?>(null) }
+    var menu by remember { mutableStateOf<QueueItem?>(null) }
+    // Assez souvent pour une durée affichée en minutes.
+    val position by produceState(Moteur.positionMs(), etat?.currentUid) {
+        while (true) {
+            value = Moteur.positionMs()
+            delay(5_000)
+        }
+    }
     LaunchedEffect(Unit) { if (courant > 0) liste.scrollToItem(courant) }
 
     ModalBottomSheet(onDismissRequest = onFermer) {
@@ -122,7 +128,7 @@ fun FeuilleFile(onFermer: () -> Unit) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(tr(R.string.queue), style = MaterialTheme.typography.titleLarge)
-                    val restant = etatFile?.remainingMs ?: 0L
+                    val restant = ((etat?.queueRemainingMs ?: 0L) - position).coerceAtLeast(0L)
                     Text(
                         tr(R.string.queue_summary, trn(R.plurals.n_tracks, longueur), formatDureeLongue(restant)),
                         style = MaterialTheme.typography.bodySmall,
@@ -130,7 +136,7 @@ fun FeuilleFile(onFermer: () -> Unit) {
                     )
                 }
                 TextButton(onClick = {
-                    Moteur.lancer { clearQueue() }
+                    Moteur.commander { clearQueue() }
                     onFermer()
                 }) {
                     Icon(Icons.Rounded.ClearAll, null)
@@ -155,17 +161,17 @@ fun FeuilleFile(onFermer: () -> Unit) {
                         estCourant = src == courant,
                         longueur = longueur,
                         reorg = reorg,
-                        onMenu = { t -> menu = src to t },
+                        onMenu = { menu = it },
                     )
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
     }
-    menu?.let { (index, t) ->
-        MenuMorceau(t, onFermer = { menu = null }, nav = nav) { fermer ->
+    menu?.let { q ->
+        MenuMorceau(q.track, onFermer = { menu = null }, nav = nav) { fermer ->
             ActionMenu(Icons.Rounded.RemoveCircleOutline, tr(R.string.remove_from_queue)) {
-                Moteur.lancer { removeFromQueue(index.toUInt()) }
+                Moteur.commander { removeFromQueue(q.uid) }
                 fermer()
             }
         }
@@ -181,7 +187,7 @@ private fun LigneFile(
     estCourant: Boolean,
     longueur: Int,
     reorg: EtatReorganisation,
-    onMenu: (TrackInfo) -> Unit,
+    onMenu: (QueueItem) -> Unit,
 ) {
     val haptique = LocalHapticFeedback.current
     val saisi = reorg.estSaisi(emplacement)
@@ -202,21 +208,22 @@ private fun LigneFile(
                 enabled = q != null && !reorg.actif,
                 onClickLabel = tr(R.string.play_this_track),
                 onLongClickLabel = tr(R.string.track_options),
-                onLongClick = appuiLong(haptique) { t?.let(onMenu) },
-                onClick = { Moteur.lancer { jumpTo(src.toUInt()) } },
+                onLongClick = appuiLong(haptique) { q?.let(onMenu) },
+                onClick = { q?.let { Moteur.commander { jumpTo(it.uid, false) } } },
             )
             .semantics {
                 // Équivalents du glisser-déposer pour TalkBack.
+                val uid = q?.uid
                 customActions = buildList {
-                    if (src > 0) {
+                    if (uid != null && src > 0) {
                         add(CustomAccessibilityAction(tr(R.string.move_up)) {
-                            Moteur.lancer { moveInQueue(src.toUInt(), (src - 1).toUInt()) }
+                            Moteur.commander { moveInQueue(uid, (src - 1).toUInt()) }
                             true
                         })
                     }
-                    if (src < longueur - 1) {
+                    if (uid != null && src < longueur - 1) {
                         add(CustomAccessibilityAction(tr(R.string.move_down)) {
-                            Moteur.lancer { moveInQueue(src.toUInt(), (src + 1).toUInt()) }
+                            Moteur.commander { moveInQueue(uid, (src + 1).toUInt()) }
                             true
                         })
                     }
@@ -256,7 +263,7 @@ private fun LigneFile(
         // Le morceau en cours ne se retire pas d'un toucher (il s'arrêterait) :
         // son menu le permet.
         if (q != null && !estCourant) {
-            IconButton(onClick = { Moteur.lancer { removeFromQueue(src.toUInt()) } }) {
+            IconButton(onClick = { Moteur.commander { removeFromQueue(q.uid) } }) {
                 Icon(Icons.Rounded.Close, tr(R.string.remove_from_queue_short))
             }
         }
@@ -470,7 +477,7 @@ fun DialogueMinuterie(onFermer: () -> Unit) {
         icon = { Icon(Icons.Rounded.Bedtime, null) },
         title = { Text(tr(R.string.sleep_timer)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 when {
                     fin != null -> Text(
                         tr(R.string.sleep_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(fin))),
@@ -480,12 +487,12 @@ fun DialogueMinuterie(onFermer: () -> Unit) {
                 }
                 listOf(5, 15, 30, 45, 60, 90, 120).forEach { m ->
                     TextButton(onClick = {
-                        Moteur.lancer { setSleepTimer(m.toUInt(), false) }
+                        Moteur.commander { setSleepTimer(m.toUInt(), false) }
                         onFermer()
                     }) { Text(if (m < 60) trn(R.plurals.n_minutes, m) else if (m == 60) tr(R.string.one_hour) else "${m / 60} h ${if (m % 60 > 0) "${m % 60} min" else ""}".trim()) }
                 }
                 TextButton(onClick = {
-                    Moteur.lancer { setSleepTimer(0u, true) }
+                    Moteur.commander { setSleepTimer(0u, true) }
                     onFermer()
                 }) { Text(tr(R.string.end_of_track)) }
             }
@@ -493,7 +500,7 @@ fun DialogueMinuterie(onFermer: () -> Unit) {
         confirmButton = {
             if (fin != null || finMorceau) {
                 TextButton(onClick = {
-                    Moteur.lancer { cancelSleepTimer() }
+                    Moteur.commander { cancelSleepTimer() }
                     onFermer()
                 }) { Text(tr(R.string.turn_off)) }
             }

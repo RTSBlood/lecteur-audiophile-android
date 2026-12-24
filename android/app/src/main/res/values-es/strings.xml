@@ -3,6 +3,7 @@
 <resources>
     <string name="about">Acerca de</string>
     <string name="about_text">Lecteur Audiophile %1$s (versión %2$s)\nMotor de reproducción en Rust inspirado en mpv, decodificación FFmpeg y MediaCodec, salida AAudio.\nComponentes con licencia LGPL 2.1 o posterior (mpv, FFmpeg).</string>
+    <string name="access_denied_text">Tras dos rechazos, Android ya no muestra la solicitud. Permita el acceso a la música y al audio en los ajustes de la aplicación.</string>
     <string name="access_granted">✓ Acceso concedido</string>
     <string name="active">Activo</string>
     <string name="add_favorite">Añadir a favoritos</string>
@@ -116,6 +117,7 @@
     <string name="fixed_48">48 kHz fija</string>
     <string name="fixed_88">88,2 kHz fija</string>
     <string name="fixed_96">96 kHz fija</string>
+    <string name="folder_unusable">No se puede usar esta carpeta: elija una carpeta del almacenamiento interno o de la tarjeta SD.</string>
     <string name="fps">Imágenes por segundo</string>
     <string name="fps_default">Frecuencia predeterminada del teléfono%1$s: desplazamiento fluido, mayor consumo</string>
     <string name="fps_explain">La aplicación solo produce %1$s por segundo y solicita %2$s Hz a la pantalla (frecuencias anunciadas por el teléfono: %3$s Hz). El sistema tiene la última palabra: un panel LTPO baja por sí solo hasta 1 Hz entre dos imágenes, y HyperOS puede subirla brevemente en cada nueva imagen.</string>
@@ -139,6 +141,8 @@
     <string name="hw_dolby_none">No se detectó ningún decodificador por hardware: decodificación por software</string>
     <string name="immersive_dolby">Sonido inmersivo y Dolby</string>
     <string name="import_m3u">Importar una lista M3U</string>
+    <string name="import_none">No se ha encontrado en la biblioteca ninguna canción de esta lista.</string>
+    <string name="import_result">«%1$s» importada: %2$s de %3$s</string>
     <string name="info_bitrate">Tasa de bits</string>
     <string name="info_channels">Canales</string>
     <string name="info_container">Contenedor</string>
@@ -157,6 +161,8 @@
     <string name="library">Biblioteca</string>
     <string name="library_empty">Su biblioteca está vacía</string>
     <string name="library_empty_text">Añada carpetas de música en los ajustes y luego inicie el análisis.</string>
+    <string name="library_scanning">Análisis en curso…</string>
+    <string name="library_scanning_text">Sus canciones aparecerán cuando termine el análisis.</string>
     <string name="limit_fps">Limitar la frecuencia de imagen</string>
     <string name="limiter">Limitador anti-saturación</string>
     <string name="limiter_desc">Solo actúa si el ecualizador o la ganancia superan 0 dBFS</string>
@@ -219,6 +225,7 @@
     <string name="oled_seek_desc">Toque o deslice a lo largo de la barra para cambiar de posición</string>
     <string name="one_hour">1 hora</string>
     <string name="open_album">Abrir el álbum</string>
+    <string name="open_app_settings">Abrir los ajustes de la aplicación</string>
     <string name="open_artist">Abrir el artista</string>
     <string name="open_folder">Abrir la carpeta</string>
     <string name="open_genre">Abrir el género</string>
@@ -280,6 +287,7 @@
     <string name="reset">Restablecer</string>
     <string name="resume_playback">Reanudar la reproducción</string>
     <string name="resync">Resincronizar</string>
+    <string name="retry">Reintentar</string>
     <string name="rg_album">Por álbum</string>
     <string name="rg_auto">Automático (álbum si se reproduce en orden)</string>
     <string name="rg_clip">Prevención del recorte</string>
@@ -326,6 +334,7 @@
     <string name="spatial_disabled">Disponible, desactivado en los ajustes de Android</string>
     <string name="spatial_head_tracking">Activo, con seguimiento de la cabeza</string>
     <string name="spatial_unsupported">No compatible con este dispositivo</string>
+    <string name="start_failed_title">La aplicación no pudo iniciarse</string>
     <string name="step_decoding">Decodificación</string>
     <string name="step_output">Salida</string>
     <string name="step_processing">Procesamiento</string>

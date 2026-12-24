@@ -55,6 +55,7 @@ import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.Badges
 import fr.audiophile.lecteur.ui.components.BarreAlphabetique
 import fr.audiophile.lecteur.ui.components.BulleLettre
+import fr.audiophile.lecteur.ui.components.LARGEUR_ALPHABET
 import fr.audiophile.lecteur.ui.components.LigneMorceau
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.MargeEcran
@@ -76,7 +77,7 @@ import kotlinx.coroutines.launch
 fun lireDepuis(liste: List<TrackInfo>, index: Int, contexte: ListContext) {
     if (liste.isEmpty() || index !in liste.indices) return
     val ids = liste.map { it.id }
-    Moteur.lancer { playFromList(ids, index.toUInt(), contexte) }
+    Moteur.commander { playFromList(ids, index.toUInt(), contexte) }
 }
 
 /** Lecture volontaire de toute la liste (boutons « Lecture » et « Aléatoire »). */
@@ -84,7 +85,7 @@ fun lireTout(liste: List<TrackInfo>, aleatoire: Boolean = false) {
     if (liste.isEmpty()) return
     val ids = liste.map { it.id }
     val depart = if (aleatoire) ids.indices.random() else 0
-    Moteur.lancer { playTracks(ids, depart.toUInt(), aleatoire) }
+    Moteur.commander { playTracks(ids, depart.toUInt(), aleatoire) }
 }
 
 /** Boutons « Lecture » et « Aléatoire ». */
@@ -149,7 +150,9 @@ fun ListeMorceaux(
     // Les playlists peuvent contenir deux fois le même morceau.
     val unique = remember(morceaux) { morceaux.size == morceaux.asSequence().map { it.id }.distinct().count() }
     Box(modifier.fillMaxSize()) {
-        LazyColumn(state = etat, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // La barre alphabétique ne recouvre ni les menus ni les durées.
+        val marge = if (lettres.size > 1) LARGEUR_ALPHABET else 0.dp
+        LazyColumn(state = etat, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp, end = marge)) {
             entete()
             itemsIndexed(
                 morceaux,
