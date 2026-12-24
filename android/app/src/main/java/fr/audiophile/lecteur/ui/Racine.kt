@@ -58,6 +58,7 @@ import fr.audiophile.lecteur.engine.EtatAnalyse
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.Routes
+import fr.audiophile.lecteur.ui.components.fermer
 import fr.audiophile.lecteur.ui.ecrans.EcranAlbum
 import fr.audiophile.lecteur.ui.ecrans.EcranArtiste
 import fr.audiophile.lecteur.ui.ecrans.EcranBibliotheque
@@ -204,12 +205,12 @@ private fun Principal() {
                         enterTransition = { slideInVertically(tween(280)) { it } },
                         exitTransition = { slideOutVertically(tween(240)) { it } },
                         popExitTransition = { slideOutVertically(tween(240)) { it } },
-                    ) { EcranLecture(onFermer = { nav.popBackStack() }) }
+                    ) { ecran -> EcranLecture(onFermer = { nav.fermer(ecran) }) }
                     composable(
                         Routes.OLED,
                         enterTransition = { fadeIn(tween(300)) },
                         exitTransition = { fadeOut(tween(200)) },
-                    ) { EcranOled(onFermer = { nav.popBackStack() }) }
+                    ) { ecran -> EcranOled(onFermer = { nav.fermer(ecran) }) }
                     composable(Routes.ALBUM, arguments = listOf(navArgument("cle") { type = NavType.StringType })) {
                         EcranAlbum(it.arguments?.getString("cle").orEmpty())
                     }

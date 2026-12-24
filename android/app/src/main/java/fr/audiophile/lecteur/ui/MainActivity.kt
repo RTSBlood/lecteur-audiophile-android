@@ -39,7 +39,9 @@ class MainActivity : ComponentActivity() {
                 Racine()
             }
         }
-        traiterIntent(intent)
+        // Android recrée l'écran à chaque rotation, avec la même demande : elle
+        // n'est traitée qu'à la première création.
+        if (savedInstanceState == null) traiterIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -63,7 +65,11 @@ class MainActivity : ComponentActivity() {
 
     private fun traiterIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
+        // Rouverte depuis les applications récentes : ancienne demande.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val uri = intent.data ?: return
+        // Demande traitée : la même ne doit plus jamais relancer le fichier.
+        intent.action = Intent.ACTION_MAIN
         when (uri.scheme) {
             "file" -> uri.path?.let { p -> Moteur.lancer { playFile(p) } }
             "content" -> {

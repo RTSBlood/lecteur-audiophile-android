@@ -7,7 +7,7 @@
 //! temps réel de la sortie (`audio::out::render`), après le tampon : un
 //! réglage est entendu en quelques dizaines de millisecondes.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::f32::consts::FRAC_PI_2;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ use crate::platform::{
 };
 use crate::util::{gain_to_db, monotonic_ns, now_ms};
 
+use super::listen::{self, ListenCounter};
 use super::output::{self, DeviceWriter};
 use super::pipeline::{PcmTarget, PipeOut, TrackPipeline};
 use super::queue::{Queue, QueueEntry};
@@ -44,6 +45,8 @@ const XFADE_CHUNK: usize = 2048;
 const XFADE_MIN_SECONDS: f64 = 0.3;
 const SLEEP_FADE_SECONDS: f64 = 20.0;
 const DUCK_GAIN: f32 = 0.25;
+/// Échecs d'ouverture de la sortie d'affilée avant d'arrêter la lecture.
+const MAX_OUTPUT_FAILURES: u32 = 3;
 
 struct Crossfade {
     incoming: TrackPipeline,
@@ -103,9 +106,15 @@ pub struct Engine {
     driver: Box<dyn AoDriver>,
     ao: Option<Arc<AoShared>>,
     ao_request: Option<OutputConfig>,
+    /// Configuration demandée au pilote après la préparation par Android.
+    ao_wanted: Option<OutputConfig>,
     ao_cfg: Option<OutputConfig>,
     out_info: OutputInfo,
     prepared: PreparedOutput,
+    /// Résolution de la source annoncée lors de la dernière préparation.
+    prepared_bits: u32,
+    /// Échecs d'ouverture de la sortie depuis le dernier morceau chargé.
+    output_failures: u32,
     /// Le DoP sort en entiers 24 bits : les mots 32 bits du décodeur sont
     /// repliés sur 3 octets.
     repack_i24: bool,
@@ -123,6 +132,9 @@ pub struct Engine {
     current: Option<TrackPipeline>,
     next: Option<TrackPipeline>,
     next_failed: Option<u64>,
+    /// Entrées sautées parce qu'illisibles : le morceau engagé n'est alors
+    /// pas celui qui suit dans la file.
+    unreadable: HashSet<u64>,
     xfade: Option<Crossfade>,
     xfade_blocked: Option<u64>,
     pending_reopen: Option<(TrackPipeline, OutputConfig, PcmTarget)>,
@@ -135,6 +147,8 @@ pub struct Engine {
     sleep: Option<Sleep>,
     sleep_fade: f32,
     audible_uid: Option<u64>,
+    listen: ListenCounter,
+    last_passage: u64,
     binaural_wanted: bool,
     reconnect_at: Option<Instant>,
     last_signal: Option<SignalPath>,
@@ -176,9 +190,12 @@ impl Engine {
             driver: create_driver(),
             ao: None,
             ao_request: None,
+            ao_wanted: None,
             ao_cfg: None,
             out_info: OutputInfo::default(),
             prepared: PreparedOutput::neutral(),
+            prepared_bits: 0,
+            output_failures: 0,
             repack_i24: false,
             ao_started: false,
             callbacks_stopped: true,
@@ -189,6 +206,7 @@ impl Engine {
             current: None,
             next: None,
             next_failed: None,
+            unreadable: HashSet::new(),
             xfade: None,
             xfade_blocked: None,
             pending_reopen: None,
@@ -201,6 +219,8 @@ impl Engine {
             sleep: None,
             sleep_fade: 1.0,
             audible_uid: None,
+            listen: ListenCounter::default(),
+            last_passage: 0,
             binaural_wanted: false,
             reconnect_at: None,
             last_signal: None,
@@ -270,6 +290,8 @@ impl Engine {
     }
 
     fn handle_inner(&mut self, cmd: Command) -> Result<()> {
+        // Les commandes de file partent du morceau réellement audible.
+        self.update_audible();
         match cmd {
             Command::Load {
                 items,
@@ -297,19 +319,26 @@ impl Engine {
                 self.queue.restore(items, original, start, shuffle);
                 self.publish_queue();
                 if let Some(e) = self.queue.current().cloned() {
+                    let duration = e.item.duration_ms as f64 / 1000.0;
+                    let uid = e.uid;
                     self.load_entry(e, position, play)?;
+                    // Session reprise au-delà du seuil : l'écoute a été
+                    // comptée avant la fermeture de l'application.
+                    if position >= listen::threshold(duration) && self.current_uid() == Some(uid) {
+                        self.listen.mark_counted();
+                    }
                 }
             }
             Command::Insert { items, next } => {
                 let was_empty = self.queue.is_empty();
                 self.queue.insert(items, next);
-                // Le morceau préchargé n'est peut-être plus le suivant.
-                self.next = None;
                 self.publish_queue();
                 if was_empty {
                     if let Some(e) = self.queue.current().cloned() {
                         self.load_entry(e, 0.0, true)?;
                     }
+                } else {
+                    self.recheck_engaged()?;
                 }
             }
             Command::Play => self.play()?,
@@ -346,7 +375,6 @@ impl Engine {
             Command::Remove(i) => {
                 let cur = self.current_uid();
                 if let Some(removed) = self.queue.remove(i) {
-                    self.next = None;
                     self.publish_queue();
                     if Some(removed.uid) == cur {
                         match self.queue.current().cloned() {
@@ -356,13 +384,15 @@ impl Engine {
                             }
                             None => self.stop_all(),
                         }
+                    } else {
+                        self.recheck_engaged()?;
                     }
                 }
             }
             Command::Move(from, to) => {
                 self.queue.move_item(from, to);
-                self.next = None;
                 self.publish_queue();
+                self.recheck_engaged()?;
             }
             Command::Clear => {
                 self.queue.clear();
@@ -371,13 +401,13 @@ impl Engine {
             }
             Command::SetShuffle(on) => {
                 self.queue.set_shuffle(on);
-                self.next = None;
                 self.publish_queue();
+                self.recheck_engaged()?;
             }
             Command::SetRepeat(r) => {
                 self.queue.repeat = r;
-                self.next = None;
                 self.publish_queue();
+                self.recheck_engaged()?;
             }
             Command::SetVolume(v) => {
                 self.volume_level = v.clamp(0.0, 1.0);
@@ -388,12 +418,18 @@ impl Engine {
             Command::SetDuck(d) => {
                 self.duck = d;
                 self.push_master_gain();
+                self.publish_signal();
             }
             Command::Settings(s) => self.apply_settings(s)?,
             Command::Caps(c) => {
                 if c != self.caps {
+                    // Autre périphérique : le mixeur bit-perfect et le mode
+                    // exclusif sont à redemander à Android.
+                    let device_changed = c.output_kind != self.caps.output_kind
+                        || c.output_name != self.caps.output_name
+                        || c.usb_dac != self.caps.usb_dac;
                     self.caps = c;
-                    self.reload_current()?;
+                    self.reload_current(device_changed)?;
                 }
             }
             Command::SleepTimer { minutes, end_of_track } => {
@@ -406,12 +442,15 @@ impl Engine {
                     st.sleep_end_of_track = end_of_track;
                     st.sleep_deadline_ms = (!end_of_track).then(|| now_ms() + minutes as i64 * 60_000);
                 }
-                self.next = None;
                 (self.emit)(PlayerEvent::SleepTimer {
                     remaining_ms: (!end_of_track).then_some(minutes as i64 * 60_000),
                 });
+                self.recheck_engaged()?;
             }
-            Command::CancelSleepTimer => self.cancel_sleep(),
+            Command::CancelSleepTimer => {
+                self.cancel_sleep();
+                self.recheck_engaged()?;
+            }
             Command::UpdateItem(item) => {
                 // Métadonnées modifiées (favori, étiquettes) : mise à jour des
                 // entrées de la file qui pointent vers ce morceau.
@@ -437,6 +476,9 @@ impl Engine {
         if let Err(e) = self.check_transitions() {
             self.report(&e);
         }
+        if let Err(e) = self.check_loaded() {
+            self.report(&e);
+        }
         self.check_sleep();
         self.check_underruns();
     }
@@ -456,24 +498,25 @@ impl Engine {
             })
     }
 
-    fn open_output(&mut self, req: &OutputConfig) -> Result<OutputConfig> {
-        self.close_output();
-        let content = match req.content {
-            ContentKind::Pcm => OutputContent::Pcm,
-            ContentKind::Passthrough => OutputContent::Passthrough,
-            ContentKind::Dop => OutputContent::Dop,
-        };
-        let bits = match req.content {
-            ContentKind::Pcm => self.current_info_bits().unwrap_or(0),
-            _ => req.format.bits(),
-        };
-        let prepared = self.prepare_platform(OutputRequest {
+    /// Demande à Android de préparer la sortie `req` pour une source de
+    /// `bits` bits.
+    fn prepare_for(&self, req: &OutputConfig, bits: u32) -> PreparedOutput {
+        self.prepare_platform(OutputRequest {
             sample_rate: req.rate,
             channels: req.channels() as u32,
             bits,
-            content,
+            content: match req.content {
+                ContentKind::Pcm => OutputContent::Pcm,
+                ContentKind::Passthrough => OutputContent::Passthrough,
+                ContentKind::Dop => OutputContent::Dop,
+            },
             bit_perfect_usb: self.settings.bit_perfect_usb,
-        });
+        })
+    }
+
+    /// Configuration à demander au pilote : `req`, au format retenu par
+    /// Android.
+    fn wanted_config(req: &OutputConfig, prepared: &PreparedOutput) -> Result<OutputConfig> {
         let mut wanted = req.clone();
         match req.content {
             ContentKind::Pcm => {
@@ -499,8 +542,23 @@ impl Engine {
             }
             ContentKind::Passthrough => {}
         }
-        let exclusive = self.settings.exclusive_mode && req.content == ContentKind::Pcm && !prepared.bit_perfect;
-        let actual = match self.driver.open(&wanted, exclusive) {
+        Ok(wanted)
+    }
+
+    /// Le mode exclusif (MMAP) est-il à demander pour ce contenu ?
+    fn exclusive_for(&self, content: ContentKind, prepared: &PreparedOutput) -> bool {
+        self.settings.exclusive_mode && content == ContentKind::Pcm && !prepared.bit_perfect
+    }
+
+    fn open_output(&mut self, req: &OutputConfig) -> Result<OutputConfig> {
+        self.close_output();
+        let bits = match req.content {
+            ContentKind::Pcm => self.current_info_bits().unwrap_or(0),
+            _ => req.format.bits(),
+        };
+        let prepared = self.prepare_for(req, bits);
+        let wanted = Self::wanted_config(req, &prepared)?;
+        let actual = match self.driver.open(&wanted, self.exclusive_for(req.content, &prepared)) {
             Ok(a) => a,
             Err(e) if req.content == ContentKind::Pcm => {
                 log::warn!("{e} ; nouvelle tentative");
@@ -512,12 +570,14 @@ impl Engine {
         self.driver.attach(shared.clone())?;
         self.out_info = self.driver.info();
         self.prepared = prepared;
+        self.prepared_bits = bits;
         self.repack_i24 = req.content == ContentKind::Dop && actual.format == OutFormat::I24;
         *self.shared.ao.write() = Some(shared.clone());
         self.shared.timeline.lock().clear();
         self.gains.clear();
         self.ao = Some(shared);
         self.ao_request = Some(req.clone());
+        self.ao_wanted = Some(wanted);
         self.ao_cfg = Some(actual.clone());
         self.ao_started = false;
         self.callbacks_stopped = true;
@@ -567,6 +627,7 @@ impl Engine {
         *self.shared.ao.write() = None;
         self.ao = None;
         self.ao_request = None;
+        self.ao_wanted = None;
         self.ao_cfg = None;
         self.ao_started = false;
         self.callbacks_stopped = true;
@@ -730,7 +791,7 @@ impl Engine {
         self.driver.close();
         self.ao_started = false;
         self.callbacks_stopped = true;
-        let exclusive = self.settings.exclusive_mode && cfg.content == ContentKind::Pcm && !self.prepared.bit_perfect;
+        let exclusive = self.exclusive_for(cfg.content, &self.prepared);
         let reopened = match self.driver.open(&cfg, exclusive) {
             Ok(actual) if actual == cfg => match self.driver.attach(ao) {
                 Ok(()) => true,
@@ -790,7 +851,10 @@ impl Engine {
     }
 
     /// Reprise après déconnexion du flux (changement de périphérique, casque
-    /// débranché…), équivalent d'`ao_request_reload`.
+    /// débranché…), équivalent d'`ao_request_reload`. La préparation Android
+    /// est refaite : le mixeur bit-perfect dépend du périphérique. Si elle
+    /// donne le même résultat, la lecture reprend avec le tampon en cours ;
+    /// sinon le morceau est rechargé vers la nouvelle sortie.
     fn check_output_health(&mut self) {
         let Some(ao) = self.ao.clone() else { return };
         if !ao.disconnected.load(std::sync::atomic::Ordering::Acquire) {
@@ -801,15 +865,20 @@ impl Engine {
                 return;
             }
         }
-        let Some(cfg) = self.ao_cfg.clone() else { return };
-        let was_started = self.ao_started;
-        if was_started {
+        let (Some(cfg), Some(req)) = (self.ao_cfg.clone(), self.ao_request.clone()) else { return };
+        if self.ao_started {
             ao.clock_freeze();
         }
         self.driver.close();
         self.ao_started = false;
         self.callbacks_stopped = true;
-        let exclusive = self.settings.exclusive_mode && cfg.content == ContentKind::Pcm && !self.prepared.bit_perfect;
+        let prepared = self.prepare_for(&req, self.prepared_bits);
+        let wanted = Self::wanted_config(&req, &prepared).ok();
+        if prepared != self.prepared || wanted != self.ao_wanted {
+            self.reconnect_elsewhere(&req, wanted, &prepared);
+            return;
+        }
+        let exclusive = self.exclusive_for(cfg.content, &prepared);
         match self.driver.open(&cfg, exclusive) {
             Ok(actual) if actual == cfg => {
                 if self.driver.attach(ao.clone()).is_ok() {
@@ -826,9 +895,35 @@ impl Engine {
             }
             Ok(_) => {
                 // Configuration différente : reprise complète à la position courante.
-                self.driver.close();
                 self.reconnect_at = None;
-                if let Err(e) = self.reload_current() {
+                if let Err(e) = self.reload_current(true) {
+                    self.report(&e);
+                }
+            }
+            Err(e) => {
+                log::warn!("sortie indisponible : {e}");
+                self.reconnect_at = Some(Instant::now() + Duration::from_secs(1));
+            }
+        }
+    }
+
+    /// Le nouveau périphérique demande une autre préparation (DAC branché ou
+    /// débranché en mode bit-perfect) : le morceau est rechargé vers lui, dès
+    /// qu'une sortie y répond.
+    fn reconnect_elsewhere(&mut self, req: &OutputConfig, wanted: Option<OutputConfig>, prepared: &PreparedOutput) {
+        let available = match wanted {
+            Some(w) if req.content == ContentKind::Pcm => {
+                let exclusive = self.exclusive_for(req.content, prepared);
+                self.driver.open(&w, exclusive).or_else(|_| self.open_fallback(req)).map(|_| ())
+            }
+            // Passthrough ou DoP refusé : le chargement repasse en PCM.
+            _ => Ok(()),
+        };
+        self.driver.close();
+        match available {
+            Ok(()) => {
+                self.reconnect_at = None;
+                if let Err(e) = self.reload_current(true) {
                     self.report(&e);
                 }
             }
@@ -949,12 +1044,51 @@ impl Engine {
         }
     }
 
-    /// Ouvre une entrée et lance (ou prépare) sa lecture.
+    fn new_passage(&mut self) -> u64 {
+        self.last_passage += 1;
+        self.last_passage
+    }
+
+    /// Ouvre une entrée et lance (ou prépare) sa lecture : un nouveau passage
+    /// pour le compteur d'écoutes.
     fn load_entry(&mut self, entry: QueueEntry, position: f64, play: bool) -> Result<()> {
+        let passage = self.new_passage();
+        self.load_passage(entry, position, play, passage)
+    }
+
+    /// Ouvre une entrée à la position voulue ; si la recherche échoue, la
+    /// lecture part du début plutôt que d'abandonner un morceau lisible.
+    fn open_at(&self, entry: &QueueEntry, position: f64) -> Result<(TrackPipeline, f64)> {
+        let mut p = self.open_pipeline(entry)?;
+        if position > 0.0 {
+            if let Err(e) = p.seek(position) {
+                self.report(&e);
+                return Ok((self.open_pipeline(entry)?, 0.0));
+            }
+        }
+        Ok((p, position))
+    }
+
+    /// Le morceau `uid` n'a pas pu être chargé : la lecture s'arrête sur lui,
+    /// prête à reprendre à `position`.
+    fn stop_unloaded(&mut self, uid: u64, position: f64) {
+        self.current = None;
+        self.audible_uid = None;
+        self.queue.set_current_uid(uid);
+        self.shared.state.write().idle_position = position;
+        self.publish_queue();
+        self.set_status(PlaybackStatus::Arret);
+    }
+
+    /// Chargement complet d'une entrée. `passage` : celui en cours s'il
+    /// s'agit de recharger le même morceau.
+    fn load_passage(&mut self, entry: QueueEntry, position: f64, play: bool, passage: u64) -> Result<()> {
         self.discard_output();
         self.current = None;
         self.next = None;
         self.next_failed = None;
+        self.unreadable.clear();
+        self.output_failures = 0;
         self.xfade = None;
         self.xfade_blocked = None;
         self.pending_reopen = None;
@@ -964,15 +1098,15 @@ impl Engine {
         self.set_status(PlaybackStatus::Chargement);
 
         let mut entry = entry;
+        let mut passage = passage;
         let mut attempts = 0;
         loop {
-            match self.open_pipeline(&entry) {
-                Ok(p) => {
-                    let r = self.start_pipeline(p, position, play);
+            match self.open_at(&entry, position) {
+                Ok((p, at)) => {
+                    let r = self.start_pipeline(p, at, play, passage);
                     if r.is_err() {
                         // Sortie impossible à ouvrir : pas d'attente infinie.
-                        self.current = None;
-                        self.set_status(PlaybackStatus::Arret);
+                        self.stop_unloaded(entry.uid, at);
                     }
                     return r;
                 }
@@ -980,7 +1114,10 @@ impl Engine {
                     self.report(&e);
                     attempts += 1;
                     match self.queue.manual_next(entry.uid) {
-                        Some(n) if attempts < self.queue.len() && n.uid != entry.uid => entry = n,
+                        Some(n) if attempts < self.queue.len() && n.uid != entry.uid => {
+                            entry = n;
+                            passage = self.new_passage();
+                        }
                         _ => {
                             self.queue.set_current_uid(entry.uid);
                             self.publish_queue();
@@ -993,48 +1130,66 @@ impl Engine {
         }
     }
 
-    fn start_pipeline(&mut self, mut p: TrackPipeline, position: f64, play: bool) -> Result<()> {
-        if position > 0.0 {
-            p.seek(position)?;
-        }
+    /// Lance (ou prépare) un pipeline déjà placé à `position`, en rouvrant la
+    /// sortie si nécessaire.
+    fn start_pipeline(&mut self, mut p: TrackPipeline, position: f64, play: bool, passage: u64) -> Result<()> {
         let gain = self.rg_gain(&p);
         p.set_gain(gain);
         let (req, target) = self.decide_for(&mut p, position)?;
-
-        let need_open = self.ao.is_none() || self.ao_request.as_ref() != Some(&req);
-        if need_open {
-            // Le pipeline courant fournit la résolution de la source à la
-            // plateforme (choix du format bit-perfect).
-            self.current = Some(p);
-            let opened = self.open_output(&req);
-            let p = self.current.take().expect("pipeline courant");
-            if let Err(e) = opened {
-                if matches!(p.decoder_kind(), DecoderKind::Passthrough | DecoderKind::Dop) {
-                    // Repli : décodage PCM classique.
-                    log::warn!("{e} ; repli sur le décodage PCM");
-                    let mut s = self.settings.clone();
-                    s.passthrough = false;
-                    s.dsd_mode = DsdMode::Pcm;
-                    let mut p2 = TrackPipeline::open(p.entry.clone(), &s, &self.caps)?;
-                    if position > 0.0 {
-                        p2.seek(position)?;
-                    }
-                    p2.set_gain(gain);
-                    let (req2, target2) = self.decide_for(&mut p2, position)?;
-                    self.current = Some(p2);
-                    let reopened = self.open_output(&req2);
-                    let p2 = self.current.take().expect("pipeline courant");
-                    reopened?;
-                    return self.attach_pipeline(p2, target2, position, play);
-                }
-                return Err(e);
-            }
-            return self.attach_pipeline(p, target, position, play);
-        }
-        self.attach_pipeline(p, target, position, play)
+        let (p, target) = if self.ao.is_none() || self.ao_request.as_ref() != Some(&req) {
+            self.open_for(p, &req, target, position)?
+        } else {
+            (p, target)
+        };
+        self.attach_pipeline(p, target, position, play, passage)
     }
 
-    fn attach_pipeline(&mut self, mut p: TrackPipeline, target: PcmTarget, position: f64, play: bool) -> Result<()> {
+    /// Ouvre la sortie demandée par `p`. Si elle refuse un flux transmis tel
+    /// quel (passthrough, DoP), le morceau est repris en décodage PCM : le
+    /// pipeline renvoyé est alors un autre.
+    fn open_for(
+        &mut self,
+        p: TrackPipeline,
+        req: &OutputConfig,
+        target: PcmTarget,
+        position: f64,
+    ) -> Result<(TrackPipeline, PcmTarget)> {
+        let (p, opened) = self.open_output_with(p, req);
+        let Err(e) = opened else { return Ok((p, target)) };
+        if !matches!(p.decoder_kind(), DecoderKind::Passthrough | DecoderKind::Dop) {
+            return Err(e);
+        }
+        log::warn!("{e} ; repli sur le décodage PCM");
+        let mut s = self.settings.clone();
+        s.passthrough = false;
+        s.dsd_mode = DsdMode::Pcm;
+        let mut p2 = TrackPipeline::open(p.entry.clone(), &s, &self.caps)?;
+        if position > 0.0 {
+            p2.seek(position)?;
+        }
+        p2.set_gain(p.gain());
+        let (req2, target2) = self.decide_for(&mut p2, position)?;
+        let (p2, reopened) = self.open_output_with(p2, &req2);
+        reopened?;
+        Ok((p2, target2))
+    }
+
+    /// Le pipeline courant fournit la résolution de la source à la plateforme
+    /// (choix du format bit-perfect).
+    fn open_output_with(&mut self, p: TrackPipeline, req: &OutputConfig) -> (TrackPipeline, Result<OutputConfig>) {
+        self.current = Some(p);
+        let opened = self.open_output(req);
+        (self.current.take().expect("pipeline courant"), opened)
+    }
+
+    fn attach_pipeline(
+        &mut self,
+        mut p: TrackPipeline,
+        target: PcmTarget,
+        position: f64,
+        play: bool,
+        passage: u64,
+    ) -> Result<()> {
         let cfg = self
             .ao_cfg
             .clone()
@@ -1050,7 +1205,10 @@ impl Engine {
             start_frame,
             uid,
             pts: position,
+            passage,
         });
+        self.listen.attach(passage);
+        self.output_failures = 0;
         self.add_gain_segment(start_frame, uid, gain);
         self.queue.set_current_uid(uid);
         {
@@ -1129,6 +1287,7 @@ impl Engine {
         if self.status == PlaybackStatus::Termine || self.status == PlaybackStatus::Arret {
             return self.load_entry(entry, t, false);
         }
+        let passage = self.listen.passage();
         // Réutilise le pipeline si c'est bien le morceau audible.
         let reuse = match self.current.take() {
             Some(p) if p.entry.uid == uid => Some(p),
@@ -1141,7 +1300,7 @@ impl Engine {
             }
         };
         let Some(mut p) = reuse else {
-            return self.load_entry(entry, t, play);
+            return self.load_passage(entry, t, play, passage);
         };
         let fade_back = self.ao_started;
         self.discard_output();
@@ -1150,31 +1309,108 @@ impl Engine {
         self.pending_reopen = None;
         self.carry = None;
         self.ending = false;
-        p.seek(t)?;
-        let (req, target) = self.decide_for(&mut p, t)?;
-        if self.ao_request.as_ref() != Some(&req) {
-            self.current = Some(p);
-            let opened = self.open_output(&req);
-            p = self.current.take().expect("pipeline courant");
-            opened?;
+        if let Err(e) = p.seek(t) {
+            // Le décodeur est dans un état inconnu : le fichier est rouvert et
+            // relu depuis le début (ou sauté s'il ne s'ouvre plus).
+            self.report(&e);
+            return self.load_passage(entry, 0.0, play, passage);
         }
-        self.attach_pipeline(p, target, t, play)?;
+        if let Err(e) = self.start_pipeline(p, t, play, passage) {
+            self.stop_unloaded(uid, t);
+            return Err(e);
+        }
         self.fade_in_next_start = fade_back;
         Ok(())
     }
 
     /// Recharge le morceau courant à la position courante (changement de
-    /// réglages ou de périphérique de sortie).
-    fn reload_current(&mut self) -> Result<()> {
+    /// réglages ou de périphérique de sortie). `reopen` : ferme d'abord la
+    /// sortie, pour qu'Android la prépare de nouveau (mixeur bit-perfect,
+    /// mode exclusif) même si la fréquence et les canaux ne changent pas.
+    fn reload_current(&mut self, reopen: bool) -> Result<()> {
+        if reopen {
+            self.pause_output(PauseFade::Always);
+        }
+        let pos = self.shared.position();
+        if reopen {
+            self.close_output();
+        }
         let Some(uid) = self.current_uid() else { return Ok(()) };
         let Some(entry) = self.queue.get(uid).cloned() else { return Ok(()) };
         if matches!(self.status, PlaybackStatus::Arret | PlaybackStatus::Termine) {
             return Ok(());
         }
-        let pos = self.shared.position();
         let play = self.status == PlaybackStatus::Lecture;
-        self.load_entry(entry, pos, play)?;
+        let passage = self.listen.passage();
+        self.load_passage(entry, pos, play, passage)?;
         self.fade_in_next_start = true;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Morceaux engagés
+    // ------------------------------------------------------------------
+
+    /// Morceau que la file donne après `uid`, sans les entrées déjà sautées
+    /// parce qu'illisibles.
+    fn expected_next(&self, uid: u64) -> Option<u64> {
+        if self.sleep.as_ref().map(|s| s.end_of_track).unwrap_or(false) {
+            return None;
+        }
+        let mut next = self.queue.auto_next(uid)?;
+        for _ in 0..self.queue.len() {
+            if !self.unreadable.contains(&next.uid) {
+                return Some(next.uid);
+            }
+            next = self.queue.manual_next(next.uid).filter(|n| n.uid != uid)?;
+        }
+        None
+    }
+
+    /// À appeler après toute modification de ce qui suit le morceau audible
+    /// (file, aléatoire, répétition, minuterie). Le moteur a quelques
+    /// secondes d'avance : la suite peut être déjà décodée dans le tampon, en
+    /// fondu, ou en attente de réouverture. Si elle n'est plus la bonne, elle
+    /// est jetée.
+    fn recheck_engaged(&mut self) -> Result<()> {
+        // Le morceau préchargé n'est peut-être plus le suivant.
+        self.next = None;
+        if !matches!(self.status, PlaybackStatus::Lecture | PlaybackStatus::Pause) {
+            return Ok(());
+        }
+        let Some(mut last) = self.audible_uid else { return Ok(()) };
+        // La chronologie commence par le morceau audible (`update_audible`).
+        let buffered: Vec<u64> = self.shared.timeline.lock().iter().skip(1).map(|s| s.uid).collect();
+        for uid in buffered {
+            if self.expected_next(last) != Some(uid) {
+                return self.replay_audible();
+            }
+            last = uid;
+        }
+        // Le reste n'est pas encore dans le tampon : il change sans coupure.
+        let expected = self.expected_next(last);
+        if let Some((p, _, _)) = self.pending_reopen.as_ref() {
+            if expected != Some(p.entry.uid) {
+                self.pending_reopen = None;
+                return self.advance_after(last);
+            }
+        } else if self.ending && expected.is_some() {
+            self.ending = false;
+            return self.advance_after(last);
+        }
+        Ok(())
+    }
+
+    /// Jette ce qui suit le morceau audible dans le tampon et reprend ce
+    /// morceau là où son rendu s'est arrêté : un creux de quelques
+    /// centièmes de seconde, le temps du fondu et de la réouverture du fichier.
+    fn replay_audible(&mut self) -> Result<()> {
+        let play = self.status == PlaybackStatus::Lecture;
+        self.pause_output(PauseFade::Always);
+        let rendered = (!self.device_dirty).then(|| self.shared.rendered_position()).flatten();
+        let pos = rendered.unwrap_or_else(|| self.shared.position());
+        self.seek(pos)?;
+        self.fade_in_next_start = play;
         Ok(())
     }
 
@@ -1196,7 +1432,10 @@ impl Engine {
             || old.replaygain_clip_protection != n.replaygain_clip_protection
             || old.replaygain_fallback_db != n.replaygain_fallback_db;
         if output_changed {
-            self.reload_current()?;
+            // Ces deux réglages ne changent ni la fréquence ni les canaux :
+            // la sortie serait conservée telle quelle.
+            let reopen = old.exclusive_mode != n.exclusive_mode || old.bit_perfect_usb != n.bit_perfect_usb;
+            self.reload_current(reopen)?;
         } else {
             if rg_changed {
                 self.refresh_gains();
@@ -1278,9 +1517,10 @@ impl Engine {
             }
         }
         // La vidange de fin de file ou avant réouverture n'est pas une
-        // sous-alimentation.
-        if self.ending || self.pending_reopen.is_some() {
-            ao.playing.store(false, std::sync::atomic::Ordering::Release);
+        // sous-alimentation (elle peut être annulée par un ajout à la file).
+        let draining = self.ending || self.pending_reopen.is_some();
+        if draining || self.ao_started {
+            ao.playing.store(!draining, std::sync::atomic::Ordering::Release);
         }
         Ok(())
     }
@@ -1396,10 +1636,18 @@ impl Engine {
                 Some(p) if p.entry.uid == entry.uid && entry.uid != uid => Ok(p),
                 _ => self.open_pipeline(&entry),
             };
-            match opened {
-                Ok(p) => return self.chain(p),
+            let chained = match opened {
+                Ok(p) => self.chain(p),
+                Err(e) => Err(e),
+            };
+            match chained {
+                Ok(()) => {
+                    self.unreadable.remove(&entry.uid);
+                    return Ok(());
+                }
                 Err(e) => {
                     self.report(&e);
+                    self.unreadable.insert(entry.uid);
                     tries += 1;
                     if tries >= self.queue.len() {
                         self.ending = true;
@@ -1430,10 +1678,12 @@ impl Engine {
                 self.leftover.extend(std::iter::repeat(0u8).take(silence));
             }
             let start_frame = ao.written_frames() + (self.leftover.len() / ao.frame_bytes) as u64;
+            let passage = self.new_passage();
             self.shared.timeline.lock().push_back(Segment {
                 start_frame,
                 uid: p.entry.uid,
                 pts: 0.0,
+                passage,
             });
             self.add_gain_segment(start_frame, p.entry.uid, gain);
             self.current = Some(p);
@@ -1517,10 +1767,12 @@ impl Engine {
         // mélange les deux signaux) ; l'inspecteur le signale.
         p.set_target(output::target_for_output(&cfg, self.binaural_wanted));
         let start_frame = ao.written_frames() + (self.leftover.len() / ao.frame_bytes) as u64;
+        let passage = self.new_passage();
         self.shared.timeline.lock().push_back(Segment {
             start_frame,
             uid: p.entry.uid,
             pts: 0.0,
+            passage,
         });
         let length = self
             .current
@@ -1635,13 +1887,23 @@ impl Engine {
         }
         if let Some((p, req, target)) = self.pending_reopen.take() {
             let play = self.status == PlaybackStatus::Lecture;
+            let uid = p.entry.uid;
             self.pause_output(PauseFade::Off);
-            self.current = Some(p);
-            let opened = self.open_output(&req);
-            let p = self.current.take().expect("pipeline courant");
-            opened?;
-            self.fade_in_next_start = false;
-            return self.attach_pipeline(p, target, 0.0, play);
+            let passage = self.new_passage();
+            let started = self.open_for(p, &req, target, 0.0).and_then(|(p, target)| {
+                self.fade_in_next_start = false;
+                self.attach_pipeline(p, target, 0.0, play, passage)
+            });
+            let Err(e) = started else { return Ok(()) };
+            // Pas de sortie pour ce morceau : le suivant convient peut-être,
+            // mais une sortie absente ne doit pas faire défiler la file.
+            self.output_failures += 1;
+            if self.output_failures < MAX_OUTPUT_FAILURES {
+                self.report(&e);
+                return self.advance_after(uid);
+            }
+            self.stop_unloaded(uid, 0.0);
+            return Err(e);
         }
         if self.ending && self.status == PlaybackStatus::Lecture {
             self.ending = false;
@@ -1663,16 +1925,50 @@ impl Engine {
         Ok(())
     }
 
+    /// Sécurité : « en lecture » sans morceau chargé ni fin en cours, la
+    /// lecture resterait muette. On passe au suivant, ou on s'arrête.
+    fn check_loaded(&mut self) -> Result<()> {
+        let loaded = self.current.is_some() || self.xfade.is_some() || self.pending_reopen.is_some() || self.ending;
+        if self.status != PlaybackStatus::Lecture || loaded {
+            return Ok(());
+        }
+        let last = self.shared.timeline.lock().back().map(|s| s.uid);
+        match last.or_else(|| self.current_uid()) {
+            Some(uid) => {
+                log::warn!("en lecture sans morceau chargé : passage au suivant");
+                self.advance_after(uid)
+            }
+            None => {
+                self.stop_all();
+                Ok(())
+            }
+        }
+    }
+
     fn update_audible(&mut self) {
-        let Some((uid, _)) = self.shared.audible() else { return };
-        {
+        let (Some(ao), Some(played)) = (self.ao.clone(), self.shared.played_frames()) else { return };
+        let known = self.shared.state.read().duration;
+        let (queue, audible) = (&self.queue, self.audible_uid);
+        let duration_of = |uid: u64| match queue.get(uid) {
+            Some(e) if e.item.duration_ms > 0 => e.item.duration_ms as f64 / 1000.0,
+            _ if audible == Some(uid) => known,
+            _ => 0.0,
+        };
+        let (uid, listened) = {
+            let mut tl = self.shared.timeline.lock();
+            let listened = self.listen.advance(&tl, played, ao.rate(), duration_of);
             // Élague la chronologie (y compris en « répéter un », où le même
             // morceau s'enchaîne avec lui-même).
-            let played = self.shared.played_frames().unwrap_or(0.0);
-            let mut tl = self.shared.timeline.lock();
             while tl.len() > 1 && (tl[1].start_frame as f64) <= played {
                 tl.pop_front();
             }
+            let Some(front) = tl.front() else { return };
+            (front.uid, listened)
+        };
+        for e in listened.iter().filter_map(|u| self.queue.get(*u)) {
+            (self.emit)(PlayerEvent::TrackListened {
+                track_id: e.item.track_id,
+            });
         }
         if Some(uid) == self.audible_uid {
             return;
@@ -1697,13 +1993,6 @@ impl Engine {
             st.duration = duration;
         }
         (self.emit)(PlayerEvent::TrackChanged { uid: Some(uid) });
-        if self.status == PlaybackStatus::Lecture {
-            if let Some(e) = self.queue.get(uid) {
-                (self.emit)(PlayerEvent::TrackStarted {
-                    track_id: e.item.track_id,
-                });
-            }
-        }
         self.push_gains();
         self.publish_signal();
     }

@@ -217,8 +217,9 @@ core/                           núcleo Rust (cdylib liblecteur_core.so)
     audio/decode/mod.rs  ad_lavc.rs  ad_spdif.rs  ad_dsd.rs  ad_mediacodec.rs
     audio/filter/mod.rs  resample.rs  biquad.rs  eq.rs  crossfeed.rs  binaural.rs  dynamics.rs
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
-    player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs
-    library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  metadata.rs  artwork.rs
+    player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
+    library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
+            artwork.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 generador de los enlaces Kotlin (anfitrión)
 android/                        proyecto Gradle
@@ -230,7 +231,7 @@ android/                        proyecto Gradle
       playback/ PlaybackService.kt  RustPlayer.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
       ui/theme/ Theme.kt
-      ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt
+      ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt  Navigation.kt
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
       ui/lecture/ MiniLecteur.kt  EcranLecture.kt  Paroles.kt  Feuilles.kt
@@ -451,7 +452,10 @@ pruebas unitarias; como el núcleo está enlazado a FFmpeg para Android, se
 ejecutan en el anfitrión en una pequeña crate desechable que incluye estos
 módulos mediante `#[path]` (sustituyendo `PcmBlock`, `StreamInfo` y la
 extracción de las letras integradas por copias sin FFmpeg), con
-`uniffi::setup_scaffolding!()` para los tipos exportados. El APK «release»
+`uniffi::setup_scaffolding!()` para los tipos exportados. El motor completo
+(`player/tests.rs`) y la biblioteca (`library/tests.rs`) se prueban igual,
+con un demultiplexor y un decodificador de sustitución descritos al principio
+de esos archivos. El APK «release»
 está firmado con la clave de depuración para poder instalarlo directamente;
 use su propia clave para una distribución pública.
 
@@ -461,6 +465,39 @@ El número de versión figura en `android/app/build.gradle.kts`
 en Ajustes › Acerca de.
 
 ## 5. Historial de versiones
+
+### 3.5.0 (código de versión 8) — favoritos conservados, cola fiable, 15 correcciones
+
+- **Un análisis ya no borra nada.** Cuando falta la tarjeta SD (o una
+  carpeta), sus canciones quedan intactas y se avisa de la carpeta. Un archivo
+  eliminado solo se oculta: favorito, reproducciones y listas vuelven con él.
+  Un archivo movido o renombrado los conserva. Quitar una carpeta en los
+  ajustes pide confirmación. La base de datos se actualiza automáticamente.
+- Modificar la cola en los últimos segundos de una canción (quitar, mover,
+  reproducir a continuación, aleatorio, repetición, temporizador) ya no
+  detiene la música ni salta canciones: lo que ya estaba decodificado se
+  sustituye, con una caída muy breve solo cuando hace falta.
+- Contador de reproducciones: una por escucha, tras 30 segundos o la mitad de
+  la canción. Desplazarse por la canción ya no añade ninguna; se cuentan la
+  primera canción tras abrir la aplicación y cada vuelta de «repetir una».
+- El reproductor ya no se queda «reproduciendo» sin sonido: un DSD rechazado
+  por el DAC se reproduce en PCM en cada canción, un desplazamiento fallido
+  vuelve a leer el archivo y una canción imposible de preparar se salta.
+- «Modo bit-perfect USB» y «Modo exclusivo» se aplican al momento, también al
+  conectar o desconectar un DAC durante la reproducción. En bit-perfect, una
+  canción de 24 bits que sigue a una de 16 conserva sus 24 bits.
+- Un archivo que hace fallar la lectura de etiquetas (Opus de más de 8
+  canales, fecha MP3 dañada) ya no bloquea el análisis: lo lee FFmpeg. Una
+  carpeta añadida durante un análisis se analiza justo después.
+- Una hoja .cue junto a un álbum ya dividido no daña sus títulos, duraciones
+  ni ReplayGain; solo sirve para nombrar archivos sin etiquetas.
+- Una carátula añadida o cambiada aparece tras un análisis. «Artista
+  desconocido» y «Sin género» tienen una sola línea cada uno (un duplicado
+  podía cerrar la aplicación).
+- «Abrir con»: girar el teléfono ya no reinicia el archivo. Auriculares
+  desconectados durante una llamada: la música ya no continúa por el altavoz.
+  El volumen ya no se queda bajo tras una notificación. Dos toques rápidos en
+  la flecha de volver ya no dejan una pantalla negra.
 
 ### 3.4.0 (código de versión 7) — multicanal entregado a Android
 

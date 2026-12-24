@@ -70,17 +70,18 @@ import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
 import fr.audiophile.lecteur.ui.components.formatDureeLongue
 import fr.audiophile.lecteur.ui.components.paysageCompact
+import fr.audiophile.lecteur.ui.components.rememberRetour
 import fr.audiophile.lecteur.ui.Domaines
 import fr.audiophile.lecteur.ui.donnees
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BarreRetour(titre: String, actions: @Composable () -> Unit = {}) {
-    val nav = LocalNav.current
+    val retour = rememberRetour()
     TopAppBar(
         title = { Text(titre, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
+            IconButton(onClick = retour) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
         },
         actions = { actions() },
         // Barre plus basse en paysage : la hauteur va au contenu.

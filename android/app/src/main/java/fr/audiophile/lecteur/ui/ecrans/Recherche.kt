@@ -60,6 +60,7 @@ import fr.audiophile.lecteur.ui.components.Pochette
 import fr.audiophile.lecteur.ui.components.Routes
 import fr.audiophile.lecteur.ui.components.TitreSection
 import fr.audiophile.lecteur.ui.components.appuiLong
+import fr.audiophile.lecteur.ui.components.rememberRetour
 import kotlinx.coroutines.delay
 
 /** Recherche instantanée (FTS5) dans les titres, artistes, albums, genres et dossiers. */
@@ -67,6 +68,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun EcranRecherche() {
     val nav = LocalNav.current
+    val retour = rememberRetour()
     var requete by rememberSaveable { mutableStateOf("") }
     var resultats by remember { mutableStateOf<SearchResults?>(null) }
     val focus = remember { FocusRequester() }
@@ -87,7 +89,7 @@ fun EcranRecherche() {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
+            IconButton(onClick = retour) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr(R.string.back)) }
             TextField(
                 value = requete,
                 onValueChange = { requete = it },

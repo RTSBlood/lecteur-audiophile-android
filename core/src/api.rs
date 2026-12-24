@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,8 @@ use crate::audio::filter::eq;
 use crate::demux::Demuxer;
 use crate::error::{CoreError, EngineError};
 use crate::library::models::*;
-use crate::library::{badges, format_summary, scanner, Library};
+use crate::library::scan_gate::ScanGate;
+use crate::library::{badges, format_summary, Library};
 use crate::lyrics::{self, LyricCursor, LyricsData};
 use crate::platform::{AudioSettings, DeviceCaps, DisplaySettings, EqBand, PlatformBridge, TapAction};
 use crate::player::{
@@ -128,6 +129,8 @@ pub enum EngineEvent {
     TrajetSignal { path: SignalPath },
     AnalyseProgression { done: u32, total: u32, current: String },
     AnalyseTerminee { summary: ScanSummary },
+    /// L'analyse s'est arrêtée sur une erreur : plus aucune progression.
+    AnalyseEchouee { message: String },
     BibliothequeModifiee { domains: Vec<LibraryDomain> },
     Erreur { message: String },
 }
@@ -158,8 +161,7 @@ pub struct MusicEngine {
     player: Player,
     dispatch: Sender<DispatchMsg>,
     settings: Mutex<AudioSettings>,
-    scanning: Arc<AtomicBool>,
-    scan_cancel: Arc<AtomicBool>,
+    scan_gate: Arc<ScanGate>,
     lyrics: Mutex<Option<(String, LyricsData)>>,
     lyrics_dir: Mutex<Option<String>>,
     externals: Arc<Mutex<Externals>>,
@@ -418,7 +420,7 @@ fn spawn_dispatcher(
                             PlayerEvent::Status(_) | PlayerEvent::TrackChanged { .. } | PlayerEvent::SleepTimer { .. } => {
                                 state = true
                             }
-                            PlayerEvent::TrackStarted { track_id } => {
+                            PlayerEvent::TrackListened { track_id } => {
                                 if track_id >= 0 {
                                     match library.record_play(track_id) {
                                         Ok(()) => {
@@ -471,6 +473,65 @@ const ALL_DOMAINS: [LibraryDomain; 4] = [
     LibraryDomain::Historique,
 ];
 
+/// Une passe d'analyse, avec la liste de dossiers du moment.
+fn scan_once(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>) -> Result<ScanSummary, CoreError> {
+    let last = Mutex::new(Instant::now() - Duration::from_secs(1));
+    let progress = |done: u32, total: u32, name: &str| {
+        let mut l = last.lock();
+        if done == total || l.elapsed() >= Duration::from_millis(120) {
+            *l = Instant::now();
+            let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseProgression {
+                done,
+                total,
+                current: name.to_string(),
+            }));
+        }
+    };
+    let roots = library.roots()?;
+    library.scan(&roots, full, gate.cancel_flag(), &progress)
+}
+
+/// Thread d'analyse : la passe demandée, puis celles demandées entre-temps
+/// (dossier ajouté pendant l'analyse). Quoi qu'il arrive, la place est
+/// libérée et un événement de fin est envoyé.
+fn run_scans(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>) {
+    let mut full = full;
+    let mut done: Option<ScanSummary> = None;
+    loop {
+        let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_once(library, gate, full, tx)))
+            .unwrap_or_else(|_| Err(CoreError::Metadata(crate::i18n::t("unknown").into())));
+        let next = gate.next();
+        let _ = tx.send(DispatchMsg::Library(ALL_DOMAINS.to_vec()));
+        let end = match pass {
+            Ok(s) => {
+                let summary = match done.take() {
+                    Some(d) => d.followed_by(s),
+                    None => s,
+                };
+                done = Some(summary.clone());
+                EngineEvent::AnalyseTerminee { summary }
+            }
+            Err(e) => EngineEvent::AnalyseEchouee {
+                message: crate::i18n::tf("scan_failed", &[&e]),
+            },
+        };
+        match next {
+            Some(f) => {
+                full = f;
+                // Seule la dernière passe annonce la fin ; une erreur, elle,
+                // est toujours signalée.
+                if let EngineEvent::AnalyseEchouee { message } = end {
+                    let _ = tx.send(DispatchMsg::Scan(EngineEvent::Erreur { message }));
+                }
+            }
+            None => {
+                let _ = tx.send(DispatchMsg::Scan(end));
+                return;
+            }
+        }
+    }
+}
+
 #[uniffi::export]
 impl MusicEngine {
     #[uniffi::constructor]
@@ -498,8 +559,7 @@ impl MusicEngine {
             player,
             dispatch: tx,
             settings: Mutex::new(settings),
-            scanning: Arc::new(AtomicBool::new(false)),
-            scan_cancel: Arc::new(AtomicBool::new(false)),
+            scan_gate: Arc::new(ScanGate::default()),
             lyrics: Mutex::new(None),
             lyrics_dir: Mutex::new(lyrics_dir),
             externals,
@@ -520,54 +580,27 @@ impl MusicEngine {
     }
 
     pub fn is_scanning(&self) -> bool {
-        self.scanning.load(Ordering::Acquire)
+        self.scan_gate.is_running()
     }
 
     pub fn cancel_scan(&self) {
-        self.scan_cancel.store(true, Ordering::Release);
+        self.scan_gate.cancel();
     }
 
     /// Lance l'analyse en arrière-plan ; la progression arrive par événements.
+    /// Si une analyse est en cours, la demande est traitée juste après elle.
     pub fn start_scan(&self, full: bool) -> R<()> {
-        if self.scanning.swap(true, Ordering::AcqRel) {
+        if !self.scan_gate.request(full) {
             return Ok(());
         }
-        self.scan_cancel.store(false, Ordering::Release);
-        let roots = self.library.roots()?;
         let library = self.library.clone();
         let tx = self.dispatch.clone();
-        let scanning = self.scanning.clone();
-        let cancel = self.scan_cancel.clone();
+        let gate = self.scan_gate.clone();
         let spawned = std::thread::Builder::new()
             .name("lecteur-analyse".into())
-            .spawn(move || {
-                let last = Mutex::new(Instant::now() - Duration::from_secs(1));
-                let progress = |done: u32, total: u32, name: &str| {
-                    let mut l = last.lock();
-                    if done == total || l.elapsed() >= Duration::from_millis(120) {
-                        *l = Instant::now();
-                        let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseProgression {
-                            done,
-                            total,
-                            current: name.to_string(),
-                        }));
-                    }
-                };
-                match scanner::scan(&library.db, &roots, full, &cancel, &progress) {
-                    Ok(summary) => {
-                        let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseTerminee { summary }));
-                        let _ = tx.send(DispatchMsg::Library(ALL_DOMAINS.to_vec()));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(DispatchMsg::Scan(EngineEvent::Erreur {
-                            message: crate::i18n::tf("scan_failed", &[&e]),
-                        }));
-                    }
-                }
-                scanning.store(false, Ordering::Release);
-            });
+            .spawn(move || run_scans(&library, &gate, full, &tx));
         if let Err(e) = spawned {
-            self.scanning.store(false, Ordering::Release);
+            self.scan_gate.release();
             return Err(CoreError::Io(e).into());
         }
         Ok(())
@@ -1175,7 +1208,7 @@ impl MusicEngine {
 
     pub fn shutdown(&self) {
         let _ = self.save_session();
-        self.scan_cancel.store(true, Ordering::Release);
+        self.scan_gate.cancel();
         self.player.shutdown();
     }
 }

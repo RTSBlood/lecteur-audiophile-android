@@ -2,9 +2,11 @@
 //! niveaux (LRU en mémoire + miniatures JPEG sur disque) et palette de
 //! couleurs dominantes pour l'arrière-plan dynamique.
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView};
@@ -26,6 +28,13 @@ pub struct ArtworkCache {
     extracting: Mutex<()>,
 }
 
+/// Fichier pouvant servir d'image de dossier.
+pub fn is_image_path(p: &Path) -> bool {
+    p.extension()
+        .map(|e| IMAGE_EXTS.contains(&e.to_string_lossy().to_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
 /// Image de dossier (cover.jpg, folder.jpg, front.png…), insensible à la casse.
 pub fn folder_image(dir: &Path) -> Option<PathBuf> {
     let rd = std::fs::read_dir(dir).ok()?;
@@ -33,8 +42,7 @@ pub fn folder_image(dir: &Path) -> Option<PathBuf> {
     let mut any_image: Option<PathBuf> = None;
     for e in rd.flatten() {
         let p = e.path();
-        let Some(ext) = p.extension().map(|x| x.to_string_lossy().to_lowercase()) else { continue };
-        if !IMAGE_EXTS.contains(&ext.as_str()) {
+        if !is_image_path(&p) {
             continue;
         }
         let stem = p
@@ -179,10 +187,18 @@ impl ArtworkCache {
         image::open(folder).ok()
     }
 
+    /// Les deux tailles et la palette sont-elles sur disque ? Android peut
+    /// purger une partie seulement du cache.
+    fn complete(&self, key: &str) -> bool {
+        self.file(key, ArtSize::Miniature).exists()
+            && self.file(key, ArtSize::Grande).exists()
+            && self.palette_file(key).exists()
+    }
+
     /// Génère les miniatures et la palette sur disque.
     fn generate(&self, key: &str, track_path: &str) -> Result<bool> {
         let _g = self.extracting.lock();
-        if self.file(key, ArtSize::Miniature).exists() {
+        if self.complete(key) {
             return Ok(true);
         }
         let Some(img) = Self::load_source(track_path) else {
@@ -224,31 +240,33 @@ impl ArtworkCache {
             return Some(v.clone());
         }
         let f = self.file(key, size);
-        if !f.exists() {
-            if self.none_marker(key).exists() {
-                return None;
-            }
-            match self.generate(key, track_path) {
-                Ok(true) => {}
-                Ok(false) => return None,
-                Err(e) => {
-                    log::warn!("pochette illisible pour {track_path} : {e}");
-                    let _ = std::fs::write(self.none_marker(key), b"");
-                    return None;
-                }
-            }
+        if !f.exists() && !self.ensure(key, track_path) {
+            return None;
         }
         let bytes = Arc::new(std::fs::read(&f).ok()?);
         self.mem.lock().put(k, bytes.clone());
         Some(bytes)
     }
 
+    /// Génère ce qui manque sur disque ; `false` si le morceau n'a pas de
+    /// pochette utilisable.
+    fn ensure(&self, key: &str, track_path: &str) -> bool {
+        if self.none_marker(key).exists() {
+            return false;
+        }
+        self.generate(key, track_path).unwrap_or_else(|e| {
+            log::warn!("pochette illisible pour {track_path} : {e}");
+            let _ = std::fs::write(self.none_marker(key), b"");
+            false
+        })
+    }
+
     pub fn palette(&self, key: &str, track_path: &str) -> Option<ArtPalette> {
         if let Some(p) = self.palettes.lock().get(key) {
             return p.clone();
         }
-        if !self.palette_file(key).exists() {
-            self.get(key, track_path, ArtSize::Miniature)?;
+        if key.is_empty() || (!self.palette_file(key).exists() && !self.ensure(key, track_path)) {
+            return None;
         }
         let text = std::fs::read_to_string(self.palette_file(key)).ok()?;
         let v: Vec<u32> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -264,15 +282,33 @@ impl ArtworkCache {
         pal
     }
 
-    /// Oublie une pochette (après modification des fichiers).
-    pub fn invalidate(&self, key: &str) {
-        for s in [ArtSize::Miniature, ArtSize::Grande] {
-            let _ = std::fs::remove_file(self.file(key, s));
-            self.mem.lock().pop(&(key.to_string(), s));
+    /// Date de génération de la pochette (ms), si elle est en cache.
+    pub fn generated_ms(&self, key: &str) -> Option<i64> {
+        let t = std::fs::metadata(self.file(key, ArtSize::Miniature)).ok()?.modified().ok()?;
+        Some(t.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
+    }
+
+    /// Après une analyse : oublie les pochettes `keys`, dont les fichiers ont
+    /// changé, et tous les marqueurs « pas de pochette » (image ajoutée, ou
+    /// accès aux images accordé depuis). Elles seront relues à l'affichage.
+    pub fn refresh(&self, keys: &HashSet<String>) {
+        // Aucune génération en cours à partir des anciens fichiers.
+        let _g = self.extracting.lock();
+        for key in keys {
+            for s in [ArtSize::Miniature, ArtSize::Grande] {
+                let _ = std::fs::remove_file(self.file(key, s));
+                self.mem.lock().pop(&(key.clone(), s));
+            }
+            let _ = std::fs::remove_file(self.palette_file(key));
+            self.palettes.lock().pop(key);
         }
-        let _ = std::fs::remove_file(self.none_marker(key));
-        let _ = std::fs::remove_file(self.palette_file(key));
-        self.palettes.lock().pop(key);
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                if e.path().extension().map(|x| x == "aucune").unwrap_or(false) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
     }
 
     /// Vide entièrement le cache disque.

@@ -6,10 +6,14 @@ pub mod db;
 pub mod labels;
 pub mod metadata;
 pub mod models;
+pub mod scan_gate;
 pub mod scanner;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use rusqlite::{params, params_from_iter, Row};
@@ -30,6 +34,30 @@ const TRACK_COLS: &str = "id, path, title, artist, album, album_artist, genre, c
     channel_layout, lossless, hires, immersive, dsd, favorite, play_count, last_played, date_added, \
     album_key, art_key, has_lyrics, folder, cue_index, start_ms, end_ms, rg_track_gain, \
     rg_track_peak, rg_album_gain, rg_album_peak";
+
+/// Morceaux dont le fichier est là : toutes les listes affichées.
+const PRESENT: &str = "present_tracks";
+/// Morceaux présents ou absents : fiche d'un morceau déjà dans la file.
+const ALL: &str = "tracks";
+
+/// Artiste sous lequel un morceau est classé.
+const GROUP_ARTIST: &str = "CASE WHEN album_artist <> '' THEN album_artist ELSE artist END";
+
+/// Étiquettes classées sous le libellé `key` (« Artiste inconnu », « Sans
+/// genre ») : vide, ou ce libellé même dans l'une des langues, écrit dans
+/// les fichiers par certains logiciels. Une seule ligne pour toutes.
+fn blank_names(key: &'static str) -> Vec<&'static str> {
+    std::iter::once("").chain(crate::i18n::all(key)).collect()
+}
+
+/// Regroupe `expr` selon `blank_names`, passés en paramètres 1 à `n`.
+fn grouped(expr: &str, n: usize) -> String {
+    format!("CASE WHEN {expr} IN ({}) THEN '' ELSE {expr} END", placeholders(n))
+}
+
+fn placeholders(n: usize) -> String {
+    (1..=n).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",")
+}
 
 fn folder_name(folder: &str) -> String {
     Path::new(folder)
@@ -131,6 +159,43 @@ impl Library {
         Ok(Library { db, art })
     }
 
+    /// Analyse les dossiers puis oublie les pochettes qui ont pu changer.
+    pub fn scan(
+        &self,
+        roots: &[String],
+        full: bool,
+        cancel: &AtomicBool,
+        progress: &(dyn Fn(u32, u32, &str) + Sync),
+    ) -> Result<ScanSummary> {
+        let mut changes = scanner::ArtChanges::default();
+        let summary = scanner::scan(&self.db, roots, full, cancel, progress, &mut changes);
+        if let Err(e) = self.add_changed_folder_images(&mut changes) {
+            log::warn!("images de dossier : {e}");
+        }
+        self.art.refresh(&changes.keys);
+        summary
+    }
+
+    /// Une image de dossier plus récente que la pochette en cache : à relire,
+    /// même si aucun morceau n'a changé.
+    fn add_changed_folder_images(&self, changes: &mut scanner::ArtChanges) -> Result<()> {
+        if changes.images.is_empty() {
+            return Ok(());
+        }
+        let c = self.db.read.lock();
+        let mut st = c.prepare("SELECT DISTINCT folder, art_key FROM present_tracks")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            let folder: String = r.get(0)?;
+            let Some(changed) = changes.images.get(&folder) else { continue };
+            let key: String = r.get(1)?;
+            if self.art.generated_ms(&key).map(|t| *changed >= t).unwrap_or(false) {
+                changes.keys.insert(key);
+            }
+        }
+        Ok(())
+    }
+
     // ------------------------------------------------------------------
     // Dossiers racines
     // ------------------------------------------------------------------
@@ -160,41 +225,45 @@ impl Library {
     // Requêtes génériques
     // ------------------------------------------------------------------
 
-    fn query_tracks(&self, where_order: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<(TrackInfo, PlayItem)>> {
+    fn tracks(&self, where_order: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<TrackInfo>> {
         let c = self.db.read.lock();
-        let sql = format!("SELECT {TRACK_COLS} FROM tracks {where_order}");
+        let sql = format!("SELECT {TRACK_COLS} FROM {PRESENT} {where_order}");
         let mut st = c.prepare_cached(&sql)?;
-        let rows = st.query_map(args, row_to_track)?;
+        let rows = st.query_map(args, |r| Ok(row_to_track(r)?.0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    fn tracks(&self, where_order: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<TrackInfo>> {
-        Ok(self.query_tracks(where_order, args)?.into_iter().map(|(t, _)| t).collect())
-    }
-
+    /// Fiche d'un morceau, même si son fichier est absent (il peut être dans
+    /// la file).
     pub fn track(&self, id: i64) -> Result<Option<TrackInfo>> {
-        Ok(self.tracks("WHERE id = ?1", &[&id])?.into_iter().next())
+        Ok(self.tracks_by_ids(&[id])?.into_iter().next())
     }
 
-    /// Morceaux dans l'ordre des identifiants fournis.
+    /// Fiches des morceaux de la file, absents compris, dans l'ordre des
+    /// identifiants fournis.
     pub fn tracks_by_ids(&self, ids: &[i64]) -> Result<Vec<TrackInfo>> {
-        Ok(self.play_items_with_info(ids)?.into_iter().map(|(t, _)| t).collect())
+        Ok(self.items_with_info(ALL, ids)?.into_iter().map(|(t, _)| t).collect())
+    }
+
+    /// Morceaux présents, dans l'ordre des identifiants fournis.
+    fn present_by_ids(&self, ids: &[i64]) -> Result<Vec<TrackInfo>> {
+        Ok(self.items_with_info(PRESENT, ids)?.into_iter().map(|(t, _)| t).collect())
     }
 
     pub fn play_items(&self, ids: &[i64]) -> Result<Vec<Arc<PlayItem>>> {
         Ok(self
-            .play_items_with_info(ids)?
+            .items_with_info(PRESENT, ids)?
             .into_iter()
             .map(|(_, p)| Arc::new(p))
             .collect())
     }
 
-    fn play_items_with_info(&self, ids: &[i64]) -> Result<Vec<(TrackInfo, PlayItem)>> {
+    fn items_with_info(&self, table: &str, ids: &[i64]) -> Result<Vec<(TrackInfo, PlayItem)>> {
         let mut map: HashMap<i64, (TrackInfo, PlayItem)> = HashMap::new();
         for chunk in ids.chunks(500) {
             let placeholders = vec!["?"; chunk.len()].join(",");
             let c = self.db.read.lock();
-            let sql = format!("SELECT {TRACK_COLS} FROM tracks WHERE id IN ({placeholders})");
+            let sql = format!("SELECT {TRACK_COLS} FROM {table} WHERE id IN ({placeholders})");
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(params_from_iter(chunk.iter()), row_to_track)?;
             for r in rows {
@@ -247,7 +316,7 @@ impl Library {
                     MAX(lossless), MAX(hires), MAX(dsd), MAX(immersive), MAX(channels),
                     MIN(folder), MAX(date_added),
                     COUNT(DISTINCT CASE WHEN album_artist <> '' THEN album_artist ELSE artist END)
-             FROM tracks {filter} GROUP BY album_key"
+             FROM {PRESENT} {filter} GROUP BY album_key"
         );
         let mut st = c.prepare_cached(&sql)?;
         let rows = st.query_map(args, |r| {
@@ -327,13 +396,14 @@ impl Library {
     }
 
     pub fn artists(&self) -> Result<Vec<ArtistInfo>> {
+        let blank = blank_names("unknown_artist");
         let c = self.db.read.lock();
-        let mut st = c.prepare_cached(
-            "SELECT CASE WHEN album_artist <> '' THEN album_artist ELSE artist END AS a,
-                    COUNT(DISTINCT album_key), COUNT(*), MAX(art_key)
-             FROM tracks GROUP BY a",
-        )?;
-        let rows = st.query_map([], |r| {
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {} AS name, COUNT(DISTINCT album_key), COUNT(*), MAX(art_key)
+             FROM (SELECT {GROUP_ARTIST} AS a, album_key, art_key FROM {PRESENT}) GROUP BY name",
+            grouped("a", blank.len())
+        ))?;
+        let rows = st.query_map(params_from_iter(blank.iter()), |r| {
             let name: String = r.get(0)?;
             Ok(ArtistInfo {
                 letter: index_letter(&name),
@@ -349,21 +419,24 @@ impl Library {
     }
 
     pub fn artist_detail(&self, name: &str) -> Result<ArtistDetail> {
-        let n = if crate::i18n::all("unknown_artist").any(|u| u == name) { "" } else { name };
+        let blank = blank_names("unknown_artist");
+        // « Artiste inconnu » : exactement les morceaux classés sous cette
+        // ligne ; un nom réel réunit aussi les participations.
+        let (names, of_albums, of_tracks) = if blank.contains(&name) {
+            let f = format!("WHERE {GROUP_ARTIST} IN ({})", placeholders(blank.len()));
+            (blank, f.clone(), f)
+        } else {
+            let f = format!("WHERE {GROUP_ARTIST} = ?1");
+            (vec![name], f, "WHERE artist = ?1 OR album_artist = ?1".to_string())
+        };
+        let args: Vec<&dyn rusqlite::ToSql> = names.iter().map(|n| n as &dyn rusqlite::ToSql).collect();
         let mut albums: Vec<AlbumInfo> = self
-            .albums_where(
-                "WHERE (CASE WHEN album_artist <> '' THEN album_artist ELSE artist END) = ?1",
-                &[&n],
-            )?
+            .albums_where(&of_albums, &args)?
             .into_iter()
             .map(|(a, _, _)| a)
             .collect();
         albums.sort_by_key(|a| (std::cmp::Reverse(a.year), sort_key(&a.title)));
-        let tracks = self.tracks(
-            "WHERE artist = ?1 OR album_artist = ?1 OR (?1 = '' AND artist = '' AND album_artist = '')
-             ORDER BY year DESC, sort_album, disc_no, track_no",
-            &[&n],
-        )?;
+        let tracks = self.tracks(&format!("{of_tracks} ORDER BY year DESC, sort_album, disc_no, track_no"), &args)?;
         let total = tracks.iter().map(|t| t.duration_ms).sum();
         Ok(ArtistDetail {
             name: name.to_string(),
@@ -374,11 +447,13 @@ impl Library {
     }
 
     pub fn genres(&self) -> Result<Vec<GenreInfo>> {
+        let blank = blank_names("no_genre");
         let c = self.db.read.lock();
-        let mut st = c.prepare_cached(
-            "SELECT genre, COUNT(*), COUNT(DISTINCT album_key), MAX(art_key) FROM tracks GROUP BY genre",
-        )?;
-        let rows = st.query_map([], |r| {
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {} AS name, COUNT(*), COUNT(DISTINCT album_key), MAX(art_key) FROM {PRESENT} GROUP BY name",
+            grouped("genre", blank.len())
+        ))?;
+        let rows = st.query_map(params_from_iter(blank.iter()), |r| {
             let g: String = r.get(0)?;
             Ok(GenreInfo {
                 name: if g.is_empty() { crate::i18n::t("no_genre").into() } else { g },
@@ -393,10 +468,15 @@ impl Library {
     }
 
     pub fn genre_tracks(&self, name: &str) -> Result<Vec<TrackInfo>> {
-        let g = if crate::i18n::all("no_genre").any(|u| u == name) { "" } else { name };
+        let blank = blank_names("no_genre");
+        let names = if blank.contains(&name) { blank } else { vec![name] };
+        let args: Vec<&dyn rusqlite::ToSql> = names.iter().map(|n| n as &dyn rusqlite::ToSql).collect();
         self.tracks(
-            "WHERE genre = ?1 ORDER BY sort_artist, sort_album, disc_no, track_no",
-            &[&g],
+            &format!(
+                "WHERE genre IN ({}) ORDER BY sort_artist, sort_album, disc_no, track_no",
+                placeholders(names.len())
+            ),
+            &args,
         )
     }
 
@@ -431,7 +511,7 @@ impl Library {
         {
             let c = self.db.read.lock();
             let mut st = c.prepare_cached(
-                "SELECT folder, COUNT(*), MAX(art_key) FROM tracks
+                "SELECT folder, COUNT(*), MAX(art_key) FROM present_tracks
                  WHERE substr(folder, 1, ?1) = ?2 GROUP BY folder",
             )?;
             let rows = st.query_map(params![plen, prefix], |r| {
@@ -479,7 +559,7 @@ impl Library {
         let plen = prefix.chars().count() as i64;
         let c = self.db.read.lock();
         let (n, art): (i64, Option<String>) = c.query_row(
-            "SELECT COUNT(*), MAX(art_key) FROM tracks WHERE folder = ?1 OR substr(folder, 1, ?2) = ?3",
+            "SELECT COUNT(*), MAX(art_key) FROM present_tracks WHERE folder = ?1 OR substr(folder, 1, ?2) = ?3",
             params![path.trim_end_matches('/'), plen, prefix],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -512,7 +592,7 @@ impl Library {
     /// les cœurs sans recharger les listes).
     pub fn favorite_ids(&self) -> Result<Vec<i64>> {
         let c = self.db.read.lock();
-        let mut st = c.prepare_cached("SELECT id FROM tracks WHERE favorite = 1")?;
+        let mut st = c.prepare_cached("SELECT id FROM present_tracks WHERE favorite = 1")?;
         let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
         Ok(v)
     }
@@ -606,7 +686,7 @@ impl Library {
                     COUNT(DISTINCT genre), COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size), 0),
                     COALESCE(SUM(hires), 0), COALESCE(SUM(lossless), 0),
                     COALESCE(SUM(CASE WHEN immersive <> '' OR channels > 2 THEN 1 ELSE 0 END), 0)
-             FROM tracks",
+             FROM present_tracks",
             [],
             |r| {
                 Ok(LibraryStats {
@@ -640,12 +720,13 @@ impl Library {
         let ids: Vec<i64> = {
             let c = self.db.read.lock();
             let mut st = c.prepare_cached(
-                "SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?1 ORDER BY rank LIMIT 2000",
+                "SELECT f.rowid FROM tracks_fts f JOIN present_tracks t ON t.id = f.rowid
+                 WHERE tracks_fts MATCH ?1 ORDER BY f.rank LIMIT 2000",
             )?;
             let rows = st.query_map(params![fts], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<i64>>>()?
         };
-        let all = self.tracks_by_ids(&ids)?;
+        let all = self.present_by_ids(&ids)?;
         let words: Vec<String> = fold(query)
             .split(|c: char| !c.is_alphanumeric())
             .filter(|t| !t.is_empty())
@@ -731,12 +812,12 @@ impl Library {
     pub fn playlists(&self) -> Result<Vec<PlaylistInfo>> {
         let c = self.db.read.lock();
         let mut st = c.prepare_cached(
-            "SELECT p.id, p.name, p.modified, COUNT(i.id), COALESCE(SUM(t.duration_ms), 0),
+            "SELECT p.id, p.name, p.modified, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0),
                     (SELECT t2.art_key FROM playlist_items i2 JOIN tracks t2 ON t2.id = i2.track_id
-                     WHERE i2.playlist_id = p.id ORDER BY i2.position LIMIT 1)
+                     WHERE i2.playlist_id = p.id AND t2.absent = 0 ORDER BY i2.position LIMIT 1)
              FROM playlists p
              LEFT JOIN playlist_items i ON i.playlist_id = p.id
-             LEFT JOIN tracks t ON t.id = i.track_id
+             LEFT JOIN tracks t ON t.id = i.track_id AND t.absent = 0
              GROUP BY p.id ORDER BY p.modified DESC",
         )?;
         let rows = st.query_map([], |r| {
@@ -803,7 +884,7 @@ impl Library {
             let rows = st.query_map(params![id], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<i64>>>()?
         };
-        self.tracks_by_ids(&ids)
+        self.present_by_ids(&ids)
     }
 
     pub fn add_to_playlist(&self, id: i64, track_ids: &[i64]) -> Result<()> {
@@ -825,19 +906,25 @@ impl Library {
         Ok(())
     }
 
-    fn rewrite_playlist(&self, id: i64, f: impl FnOnce(&mut Vec<i64>)) -> Result<()> {
+    /// Réécrit une playlist. `f` reçoit ses morceaux et, pour chacun, s'il
+    /// est affiché : les positions de l'interface ne comptent pas les absents,
+    /// qui gardent leur place.
+    fn rewrite_playlist(&self, id: i64, f: impl FnOnce(&mut Vec<(i64, bool)>)) -> Result<()> {
         let mut c = self.db.write.lock();
         let tx = c.transaction()?;
-        let mut items: Vec<i64> = {
-            let mut st = tx.prepare("SELECT track_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position")?;
-            let rows = st.query_map(params![id], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<i64>>>()?
+        let mut items: Vec<(i64, bool)> = {
+            let mut st = tx.prepare(
+                "SELECT i.track_id, t.absent = 0 FROM playlist_items i JOIN tracks t ON t.id = i.track_id
+                 WHERE i.playlist_id = ?1 ORDER BY i.position",
+            )?;
+            let rows = st.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         f(&mut items);
         tx.execute("DELETE FROM playlist_items WHERE playlist_id = ?1", params![id])?;
         {
             let mut st = tx.prepare("INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (?1, ?2, ?3)")?;
-            for (i, t) in items.iter().enumerate() {
+            for (i, (t, _)) in items.iter().enumerate() {
                 st.execute(params![id, i as i64, t])?;
             }
         }
@@ -846,10 +933,15 @@ impl Library {
         Ok(())
     }
 
+    /// Rang réel du `n`-ième morceau affiché.
+    fn shown_rank(items: &[(i64, bool)], n: usize) -> Option<usize> {
+        items.iter().enumerate().filter(|(_, (_, shown))| *shown).nth(n).map(|(i, _)| i)
+    }
+
     pub fn remove_from_playlist(&self, id: i64, position: u32) -> Result<()> {
         self.rewrite_playlist(id, |v| {
-            if (position as usize) < v.len() {
-                v.remove(position as usize);
+            if let Some(i) = Self::shown_rank(v, position as usize) {
+                v.remove(i);
             }
         })
     }
@@ -857,10 +949,11 @@ impl Library {
     pub fn move_in_playlist(&self, id: i64, from: u32, to: u32) -> Result<()> {
         self.rewrite_playlist(id, |v| {
             let (from, to) = (from as usize, to as usize);
-            if from < v.len() && to < v.len() {
-                let x = v.remove(from);
-                v.insert(to, x);
-            }
+            let (Some(src), Some(_)) = (Self::shown_rank(v, from), Self::shown_rank(v, to)) else { return };
+            let x = v.remove(src);
+            // Devant le morceau affiché à ce rang, sinon après le dernier.
+            let dest = Self::shown_rank(v, to).or_else(|| to.checked_sub(1).and_then(|n| Self::shown_rank(v, n)).map(|i| i + 1));
+            v.insert(dest.unwrap_or(0), x);
         })
     }
 
@@ -938,7 +1031,7 @@ impl Library {
         let s = p.to_string_lossy();
         let exact: Option<i64> = c
             .query_row(
-                "SELECT id FROM tracks WHERE path = ?1 ORDER BY cue_index LIMIT 1",
+                "SELECT id FROM present_tracks WHERE path = ?1 ORDER BY cue_index LIMIT 1",
                 params![s],
                 |r| r.get(0),
             )
@@ -951,7 +1044,7 @@ impl Library {
         };
         let found: Option<i64> = c
             .query_row(
-                "SELECT id FROM tracks WHERE lower(filename) = ?1 LIMIT 1",
+                "SELECT id FROM present_tracks WHERE lower(filename) = ?1 LIMIT 1",
                 params![fname],
                 |r| r.get(0),
             )
@@ -967,7 +1060,7 @@ impl Library {
     pub fn art_source(&self, art_key: &str) -> Result<Option<String>> {
         let c = self.db.read.lock();
         Ok(c.query_row(
-            "SELECT path FROM tracks WHERE art_key = ?1 ORDER BY has_art DESC, disc_no, track_no LIMIT 1",
+            "SELECT path FROM tracks WHERE art_key = ?1 ORDER BY absent, has_art DESC, disc_no, track_no LIMIT 1",
             params![art_key],
             |r| r.get(0),
         )

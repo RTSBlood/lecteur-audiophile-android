@@ -3,6 +3,7 @@
 //! reçoit des commandes ; l'interface lit un instantané partagé.
 
 pub mod engine;
+pub mod listen;
 pub mod output;
 pub mod pipeline;
 pub mod queue;
@@ -109,8 +110,8 @@ pub enum PlayerEvent {
     Status(PlaybackStatus),
     /// Le morceau audible a changé.
     TrackChanged { uid: Option<u64> },
-    /// Un morceau commence à être entendu (historique, compteur d'écoutes).
-    TrackStarted { track_id: i64 },
+    /// Un morceau a été assez entendu pour compter une écoute (`listen`).
+    TrackListened { track_id: i64 },
     QueueChanged,
     SignalPath(SignalPath),
     Error(String),
@@ -175,6 +176,9 @@ pub struct Segment {
     pub start_frame: u64,
     pub uid: u64,
     pub pts: f64,
+    /// Passage du morceau (compteur d'écoutes) : conservé par une recherche,
+    /// nouveau à chaque enchaînement, « répéter un » compris.
+    pub passage: u64,
 }
 
 /// État lisible depuis n'importe quel thread.
@@ -259,6 +263,20 @@ impl PlayerShared {
         let ao = self.ao.read().clone()?;
         let played = self.compensated(&ao, ao.played_frames());
         self.locate(&ao, played)
+    }
+
+    /// Position (secondes) où le rendu du morceau audible s'est arrêté : la
+    /// fin du tampon du périphérique, déjà remise, la précède. Reprendre ici
+    /// après une pause n'omet et ne répète rien.
+    pub fn rendered_position(&self) -> Option<f64> {
+        let ao = self.ao.read().clone()?;
+        let played = self.compensated(&ao, ao.played_frames());
+        let tl = self.timeline.lock();
+        let i = tl.iter().rposition(|s| (s.start_frame as f64) <= played).unwrap_or(0);
+        let seg = tl.get(i)?;
+        let end = tl.get(i + 1).map(|n| n.start_frame).unwrap_or(u64::MAX);
+        let frames = ao.read_frames().min(end).saturating_sub(seg.start_frame);
+        Some(seg.pts + frames as f64 / ao.rate().max(1.0))
     }
 
     /// Position du morceau courant en secondes. La barre de progression, les
@@ -373,3 +391,6 @@ impl Drop for Player {
         self.shutdown();
     }
 }
+
+#[cfg(test)]
+mod tests;

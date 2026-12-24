@@ -262,6 +262,8 @@
     <string name="recently_played">Recently played</string>
     <string name="remove">Remove</string>
     <string name="remove_favorite">Remove from favorites</string>
+    <string name="remove_folder_q">Remove this folder?</string>
+    <string name="remove_folder_text">“%1$s” will no longer be scanned, and its tracks will no longer appear in the library. No file is deleted. Favorites, play counts and playlists come back if you add this folder again.</string>
     <string name="remove_from_playlist">Remove from the playlist</string>
     <string name="remove_from_queue">Remove from the queue</string>
     <string name="remove_from_queue_short">Remove from queue</string>
@@ -388,5 +390,9 @@
     <plurals name="n_tracks">
         <item quantity="one">%1$s track</item>
         <item quantity="other">%1$s tracks</item>
+    </plurals>
+    <plurals name="scan_unavailable">
+        <item quantity="one">Folder unavailable or empty: %1$s. Its tracks are kept, with favorites and playlists.</item>
+        <item quantity="other">Folders unavailable or empty: %1$s. Their tracks are kept, with favorites and playlists.</item>
     </plurals>
 </resources>

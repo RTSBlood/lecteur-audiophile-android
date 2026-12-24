@@ -10,7 +10,10 @@ use crate::error::Result;
 
 /// Version 2 : colonne `hires` recalculée selon la règle Apple Music
 /// (24 bits et 88,2 kHz au moins, ou DSD).
-const SCHEMA_VERSION: i32 = 2;
+/// Version 3 : colonne `absent`. Un fichier disparu n'est plus effacé de la
+/// base mais marqué absent : ses favoris, compteurs et playlists reviennent
+/// avec lui. Les requêtes d'affichage lisent la vue `present_tracks`.
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tracks (
@@ -60,8 +63,10 @@ CREATE TABLE IF NOT EXISTS tracks (
     play_count      INTEGER NOT NULL DEFAULT 0,
     last_played     INTEGER,
     favorite        INTEGER NOT NULL DEFAULT 0,
+    absent          INTEGER NOT NULL DEFAULT 0,
     UNIQUE(path, cue_index)
 );
+CREATE VIEW IF NOT EXISTS present_tracks AS SELECT * FROM tracks WHERE absent = 0;
 CREATE INDEX IF NOT EXISTS idx_tracks_album_key ON tracks(album_key);
 CREATE INDEX IF NOT EXISTS idx_tracks_album_artist ON tracks(album_artist);
 CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
@@ -165,6 +170,50 @@ pub fn migrate_hires(conn: &mut Connection) -> Result<usize> {
     Ok(changed)
 }
 
+/// Ajoute la colonne `absent` à une base antérieure à la version 3. À faire
+/// avant `SCHEMA`, dont la vue la lit. Sans effet sur une base neuve ou déjà
+/// à jour.
+fn migrate_absent(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('tracks')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !columns.is_empty() && !columns.iter().any(|c| c == "absent") {
+        conn.execute("ALTER TABLE tracks ADD COLUMN absent INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
+}
+
+/// Reporte favori, écoutes et playlists du morceau `from` sur `to` (le même
+/// enregistrement, sous un autre chemin), puis masque `from`. La ligne n'est
+/// pas supprimée : son identifiant ne doit pas désigner un jour un autre
+/// morceau.
+pub fn merge_tracks(conn: &Connection, from: i64, to: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE tracks SET
+             favorite = MAX(favorite, (SELECT favorite FROM tracks WHERE id = ?1)),
+             play_count = play_count + (SELECT play_count FROM tracks WHERE id = ?1),
+             last_played = NULLIF(MAX(COALESCE(last_played, 0),
+                 COALESCE((SELECT last_played FROM tracks WHERE id = ?1), 0)), 0),
+             date_added = MIN(date_added, (SELECT date_added FROM tracks WHERE id = ?1))
+         WHERE id = ?2",
+        params![from, to],
+    )?;
+    // Une playlist qui contient déjà `to` ne le reçoit pas en double.
+    conn.execute(
+        "DELETE FROM playlist_items WHERE track_id = ?1
+         AND playlist_id IN (SELECT playlist_id FROM playlist_items WHERE track_id = ?2)",
+        params![from, to],
+    )?;
+    conn.execute("UPDATE playlist_items SET track_id = ?2 WHERE track_id = ?1", params![from, to])?;
+    conn.execute("UPDATE history SET track_id = ?2 WHERE track_id = ?1", params![from, to])?;
+    conn.execute(
+        "UPDATE tracks SET absent = 1, favorite = 0, play_count = 0, last_played = NULL WHERE id = ?1",
+        params![from],
+    )?;
+    Ok(())
+}
+
 /// Connexions : une pour les écritures (scanner, listes), une pour les
 /// lectures de l'interface, afin que le scan ne fige jamais l'affichage.
 pub struct Db {
@@ -180,6 +229,7 @@ impl Db {
         let mut w = Connection::open(path)?;
         configure(&w)?;
         let version: i32 = w.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        migrate_absent(&w)?;
         w.execute_batch(SCHEMA)?;
         if version < 2 {
             let n = migrate_hires(&mut w)?;
@@ -254,6 +304,77 @@ impl KvStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Base telle que la version 3.4.0 la laisse (schéma 2, sans `absent`).
+    #[test]
+    fn migration_d_une_base_3_4_0() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.sqlite");
+        {
+            let c = Connection::open(&path).unwrap();
+            let old = SCHEMA
+                .replace("    absent          INTEGER NOT NULL DEFAULT 0,\n", "")
+                .replace("CREATE VIEW IF NOT EXISTS present_tracks AS SELECT * FROM tracks WHERE absent = 0;\n", "");
+            assert!(!old.contains("absent"));
+            c.execute_batch(&old).unwrap();
+            c.execute_batch(
+                "INSERT INTO tracks(id, path, folder, filename, title, favorite, play_count) VALUES (7, 'a', '/', 'a', 'Été', 1, 3);
+                 INSERT INTO playlists(id, name, created, modified) VALUES (1, 'p', 0, 0);
+                 INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (1, 0, 7);
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        // Deux ouvertures : la migration ne s'applique qu'une fois.
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let c = db.read.lock();
+            let row: (i64, i64, i64, i64) = c
+                .query_row(
+                    "SELECT id, favorite, play_count, (SELECT COUNT(*) FROM playlist_items) FROM present_tracks",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(row, (7, 1, 3, 1));
+            let v: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            assert_eq!(v, SCHEMA_VERSION);
+        }
+    }
+
+    #[test]
+    fn fusion_de_deux_morceaux() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO tracks(id, path, folder, filename, title, favorite, play_count, last_played, date_added) VALUES
+                 (1, 'a', '/', 'a', 'a', 1, 4, 50, 10), (2, 'b', '/', 'b', 'b', 0, 1, NULL, 90), (3, 'c', '/', 'c', 'c', 0, 0, NULL, 0);
+             INSERT INTO playlists(id, name, created, modified) VALUES (1, 'p', 0, 0), (2, 'q', 0, 0);
+             INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (1, 0, 3), (1, 1, 1), (2, 0, 1), (2, 1, 2);
+             INSERT INTO history(track_id, played_at) VALUES (1, 50);",
+        )
+        .unwrap();
+        merge_tracks(&c, 1, 2).unwrap();
+        let row = |id: i64| -> (i64, i64, Option<i64>, i64, i64) {
+            c.query_row(
+                "SELECT favorite, play_count, last_played, date_added, absent FROM tracks WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(row(2), (1, 5, Some(50), 10, 0));
+        assert_eq!(row(1), (0, 0, None, 10, 1));
+        let list = |p: i64| -> Vec<i64> {
+            let mut st = c.prepare("SELECT track_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position").unwrap();
+            let v = st.query_map(params![p], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+            v
+        };
+        assert_eq!(list(1), vec![3, 2]);
+        assert_eq!(list(2), vec![2]);
+        let h: i64 = c.query_row("SELECT track_id FROM history", [], |r| r.get(0)).unwrap();
+        assert_eq!(h, 2);
+    }
 
     #[test]
     fn migration_hires_sans_nouvelle_analyse() {

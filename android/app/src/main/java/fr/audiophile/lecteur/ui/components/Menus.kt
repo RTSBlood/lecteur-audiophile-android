@@ -54,7 +54,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -105,7 +104,6 @@ object Routes {
     fun intelligente(type: String) = "intelligente/$type"
 }
 
-val LocalNav = compositionLocalOf<NavHostController> { error("Navigation absente") }
 
 /** Action d'un appui long : vibration brève, puis ouverture du menu. */
 fun appuiLong(haptique: HapticFeedback, action: () -> Unit): () -> Unit = {

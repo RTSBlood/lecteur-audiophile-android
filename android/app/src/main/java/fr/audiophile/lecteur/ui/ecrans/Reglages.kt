@@ -59,9 +59,11 @@ import fr.audiophile.lecteur.core.TapAction
 import fr.audiophile.lecteur.engine.Capacites
 import fr.audiophile.lecteur.engine.EtatAnalyse
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.engine.dossiersIndisponibles
 import fr.audiophile.lecteur.ui.accesCompletAccorde
 import fr.audiophile.lecteur.ui.cheminDepuisArbre
 import fr.audiophile.lecteur.ui.components.CachePochettes
+import fr.audiophile.lecteur.ui.components.DialogueConfirmation
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.lecture.frequencesAnnoncees
 import fr.audiophile.lecteur.ui.lecture.frequencesEcran
@@ -174,6 +176,7 @@ fun EcranReglages() {
     var dossiers by remember { mutableStateOf<List<String>>(emptyList()) }
     var dossierParoles by remember { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(0L) }
+    var aRetirer by remember { mutableStateOf<String?>(null) }
     val analyse by Moteur.analyse.collectAsState()
     val affichage by Moteur.affichage.collectAsState()
     val caps by produceState<DeviceCaps?>(null) { value = withContext(Dispatchers.IO) { Capacites.interroger(ctx) } }
@@ -210,6 +213,17 @@ fun EcranReglages() {
         }
     }
 
+    aRetirer?.let { d ->
+        DialogueConfirmation(
+            tr(R.string.remove_folder_q),
+            tr(R.string.remove_folder_text, d),
+            tr(R.string.remove),
+        ) { ok ->
+            aRetirer = null
+            if (ok) enregistrerDossiers(dossiers - d)
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         BarreRetour(tr(R.string.settings))
         val r = s ?: return@Column
@@ -221,7 +235,7 @@ fun EcranReglages() {
                     Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(12.dp))
                     Text(d, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    IconButton(onClick = { enregistrerDossiers(dossiers - d) }) { Icon(Icons.Rounded.Close, tr(R.string.remove_this_folder)) }
+                    IconButton(onClick = { aRetirer = d }) { Icon(Icons.Rounded.Close, tr(R.string.remove_this_folder)) }
                 }
             }
             item {
@@ -238,7 +252,10 @@ fun EcranReglages() {
                 val etat = when (a) {
                     is EtatAnalyse.EnCours -> tr(R.string.scan_running, a.fait, a.total)
                     is EtatAnalyse.Terminee ->
-                        tr(R.string.scan_last, a.resume.added, a.resume.updated, a.resume.removed, a.resume.total)
+                        listOfNotNull(
+                            tr(R.string.scan_last, a.resume.added, a.resume.updated, a.resume.removed, a.resume.total),
+                            dossiersIndisponibles(a.resume),
+                        ).joinToString("\n")
                     EtatAnalyse.Inactive -> null
                 }
                 LigneLien(tr(R.string.scan_new), etat) { Moteur.lancer { startScan(false) } }
@@ -562,9 +579,9 @@ fun EcranReglages() {
             item { HorizontalDivider(); TitreSection(tr(R.string.storage)) }
             item {
                 LigneLien(tr(R.string.clear_art_cache), tr(R.string.uses_space, formatOctets(cache))) {
-                    CachePochettes.vider()
                     Moteur.lancer {
                         clearArtworkCache()
+                        CachePochettes.vider()
                         cache = artworkCacheBytes().toLong()
                     }
                 }

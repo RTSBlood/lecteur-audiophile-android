@@ -147,6 +147,22 @@ pub struct ScanSummary {
     pub total: u32,
     pub errors: u32,
     pub duration_ms: i64,
+    /// Dossiers illisibles, ou vides alors que la bibliothèque y connaît des
+    /// morceaux : ceux-ci ont été conservés tels quels.
+    pub unavailable: Vec<String>,
+}
+
+impl ScanSummary {
+    /// Bilan de deux analyses enchaînées.
+    pub fn followed_by(self, next: ScanSummary) -> ScanSummary {
+        ScanSummary {
+            added: self.added + next.added,
+            updated: self.updated + next.updated,
+            removed: self.removed + next.removed,
+            duration_ms: self.duration_ms + next.duration_ms,
+            ..next
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]

@@ -27,6 +27,11 @@ class PontPlateforme(private val context: Context) : PlatformBridge {
      * marqueurs DSD occupent l'octet de poids fort) ; une source 32 bits
      * entiers exige des entiers 32 bits (le flottant n'a que 24 bits de
      * mantisse) ; un décodage avec perte, en flottant, reste en flottant.
+     *
+     * Une source 16 bits demande aussi 32 ou 24 bits (elle y passe sans perte) :
+     * la sortie reste ouverte tant que la fréquence ne change pas, et un morceau
+     * 24 bits enchaîné ensuite serait sinon réduit à 16 bits. Le 16 bits ne sert
+     * que si le DAC n'accepte rien d'autre.
      */
     private fun ordre(request: OutputRequest): List<Int> = when {
         request.content == OutputContent.DOP -> listOf(
@@ -44,10 +49,10 @@ class PontPlateforme(private val context: Context) : PlatformBridge {
             AudioFormat.ENCODING_PCM_FLOAT,
         )
         request.bits > 0u -> listOf(
-            AudioFormat.ENCODING_PCM_16BIT,
-            AudioFormat.ENCODING_PCM_24BIT_PACKED,
             AudioFormat.ENCODING_PCM_32BIT,
+            AudioFormat.ENCODING_PCM_24BIT_PACKED,
             AudioFormat.ENCODING_PCM_FLOAT,
+            AudioFormat.ENCODING_PCM_16BIT,
         )
         else -> listOf(
             AudioFormat.ENCODING_PCM_FLOAT,

@@ -261,6 +261,8 @@
     <string name="recently_played">Escuchadas recientemente</string>
     <string name="remove">Quitar</string>
     <string name="remove_favorite">Quitar de favoritos</string>
+    <string name="remove_folder_q">¿Quitar esta carpeta?</string>
+    <string name="remove_folder_text">«%1$s» dejará de analizarse y sus canciones ya no aparecerán en la biblioteca. No se elimina ningún archivo. Los favoritos, las reproducciones y las listas volverán si añade de nuevo esta carpeta.</string>
     <string name="remove_from_playlist">Quitar de la lista</string>
     <string name="remove_from_queue">Quitar de la cola</string>
     <string name="remove_from_queue_short">Quitar de la cola</string>
@@ -284,7 +286,7 @@
     <string name="rg_clip_desc">Limita la ganancia según el pico medido</string>
     <string name="rg_fallback">Ganancia de las canciones sin etiqueta</string>
     <string name="rg_track">Por canción</string>
-    <string name="scan_last">Último análisis: %1$s añadidas, %2$s actualizadas, %3$s eliminadas (%4$s en total)</string>
+    <string name="scan_last">Último análisis: %1$s añadidas, %2$s actualizadas, %3$s retiradas (%4$s en total)</string>
     <string name="scan_my_music">Analizar mi música</string>
     <string name="scan_new">Buscar canciones nuevas</string>
     <string name="scan_running">Análisis en curso: %1$s / %2$s</string>
@@ -394,5 +396,10 @@
         <item quantity="one">%1$s canción</item>
         <item quantity="other">%1$s canciones</item>
         <item quantity="many">%1$s canciones</item>
+    </plurals>
+    <plurals name="scan_unavailable">
+        <item quantity="one">Carpeta no disponible o vacía: %1$s. Sus canciones se conservan, con favoritos y listas.</item>
+        <item quantity="many">Carpetas no disponibles o vacías: %1$s. Sus canciones se conservan, con favoritos y listas.</item>
+        <item quantity="other">Carpetas no disponibles o vacías: %1$s. Sus canciones se conservan, con favoritos y listas.</item>
     </plurals>
 </resources>

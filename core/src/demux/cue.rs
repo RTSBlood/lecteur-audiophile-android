@@ -3,6 +3,7 @@
 //! Permet d'afficher et de lire chaque piste d'un album stocké dans un seul
 //! fichier (FLAC/APE/WavPack + .cue).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default)]
@@ -113,16 +114,21 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
     let mut sheet = CueSheet::default();
     let mut file = PathBuf::new();
     let mut cur: Option<CueTrack> = None;
-    let mut index00: Option<f64> = None;
+    // INDEX 00 et le fichier où il se trouve.
+    let mut index00: Option<(f64, PathBuf)> = None;
 
-    let finish = |sheet: &mut CueSheet, cur: &mut Option<CueTrack>, index00: &mut Option<f64>| {
+    let finish = |sheet: &mut CueSheet, cur: &mut Option<CueTrack>, index00: &mut Option<(f64, PathBuf)>| {
+        let pregap = index00.take();
         if let Some(mut t) = cur.take() {
             if t.start < 0.0 {
-                t.start = index00.unwrap_or(0.0);
+                t.start = 0.0;
+                if let Some((start, file)) = pregap {
+                    t.start = start;
+                    t.file = file;
+                }
             }
             sheet.tracks.push(t);
         }
-        *index00 = None;
     };
 
     for raw in text.lines() {
@@ -133,7 +139,13 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
         let (cmd, rest) = read_arg(line);
         match cmd.to_ascii_uppercase().as_str() {
             "FILE" => {
-                finish(&mut sheet, &mut cur, &mut index00);
+                // Exact Audio Copy (fichiers séparés, silences à la fin du
+                // morceau précédent) : TRACK et INDEX 00 précèdent le
+                // changement de fichier, INDEX 01 le suit. La piste reste
+                // ouverte tant que son début n'est pas connu.
+                if cur.as_ref().map(|c| c.start >= 0.0).unwrap_or(true) {
+                    finish(&mut sheet, &mut cur, &mut index00);
+                }
                 let (name, _) = read_arg(rest);
                 file = resolve_file(base_dir, &name);
             }
@@ -156,10 +168,11 @@ pub fn parse(text: &str, base_dir: &Path) -> Option<CueSheet> {
                 let (time, _) = read_arg(time);
                 let Some(t) = parse_msf(&time) else { continue };
                 match idx.parse::<u32>() {
-                    Ok(0) => index00 = Some(t),
+                    Ok(0) => index00 = Some((t, file.clone())),
                     Ok(1) => {
                         if let Some(c) = cur.as_mut() {
                             c.start = t;
+                            c.file = file.clone();
                         }
                     }
                     _ => {}
@@ -206,9 +219,63 @@ pub fn track_end(sheet: &CueSheet, i: usize) -> Option<f64> {
         .map(|n| n.start)
 }
 
+/// Chaque piste a-t-elle déjà son propre fichier ? La feuille ne découpe
+/// alors rien : elle ne fait que décrire des fichiers complets.
+pub fn is_split(sheet: &CueSheet) -> bool {
+    let files: HashSet<&Path> = sheet.tracks.iter().map(|t| t.file.as_path()).collect();
+    files.len() == sheet.tracks.len()
+}
+
+/// Pistes du fichier `audio` : rang dans la feuille et numéro enregistré en
+/// base. Ces numéros identifient les morceaux d'une analyse à l'autre.
+pub fn tracks_of(sheet: &CueSheet, audio: &Path) -> Vec<(usize, u32)> {
+    sheet
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.file == audio)
+        .enumerate()
+        .map(|(n, (i, t))| (i, t.number.max(n as u32 + 1)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debut_de_piste_apres_le_changement_de_fichier() {
+        // Feuille d'Exact Audio Copy « multiple WAV files with gaps ».
+        let text = "FILE \"01.flac\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Deux\"\n    INDEX 00 03:58:00\nFILE \"02.flac\" WAVE\n    PERFORMER \"B\"\n    INDEX 01 00:00:00\n  TRACK 03 AUDIO\n    TITLE \"Trois\"\n    INDEX 00 03:57:00\nFILE \"03.flac\" WAVE\n    INDEX 01 00:00:00\n";
+        let dir = Path::new("/inexistant");
+        let s = parse(text, dir).unwrap();
+        let v: Vec<(u32, PathBuf, f64)> = s.tracks.iter().map(|t| (t.number, t.file.clone(), t.start)).collect();
+        assert_eq!(
+            v,
+            vec![
+                (1, dir.join("01.flac"), 0.0),
+                (2, dir.join("02.flac"), 0.0),
+                (3, dir.join("03.flac"), 0.0)
+            ]
+        );
+        assert_eq!(s.tracks[1].title.as_deref(), Some("Deux"));
+        assert_eq!(s.tracks[1].performer.as_deref(), Some("B"));
+        assert!(is_split(&s));
+    }
+
+    #[test]
+    fn deux_faces_et_numeros_de_la_seconde() {
+        // Un fichier par face : la feuille découpe bien ; les numéros de la
+        // seconde face ne commencent pas à 1.
+        let text = "FILE \"a.flac\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 00 04:58:00\n    INDEX 01 05:00:00\nFILE \"b.flac\" WAVE\n  TRACK 03 AUDIO\n    INDEX 01 00:00:00\n  TRACK 04 AUDIO\n    INDEX 00 06:00:00\n";
+        let dir = Path::new("/inexistant");
+        let s = parse(text, dir).unwrap();
+        assert!(!is_split(&s));
+        assert_eq!(tracks_of(&s, &dir.join("a.flac")), vec![(0, 1), (1, 2)]);
+        assert_eq!(tracks_of(&s, &dir.join("b.flac")), vec![(2, 3), (3, 4)]);
+        // Sans INDEX 01 : INDEX 00 sert de début, dans son fichier.
+        assert_eq!((s.tracks[3].start, s.tracks[3].file.clone()), (360.0, dir.join("b.flac")));
+    }
 
     #[test]
     fn parse_basic_cue() {

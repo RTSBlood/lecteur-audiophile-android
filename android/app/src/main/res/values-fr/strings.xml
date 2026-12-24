@@ -261,6 +261,8 @@
     <string name="recently_played">Écoutés récemment</string>
     <string name="remove">Retirer</string>
     <string name="remove_favorite">Retirer des favoris</string>
+    <string name="remove_folder_q">Retirer ce dossier ?</string>
+    <string name="remove_folder_text">« %1$s » ne sera plus analysé et ses morceaux n\'apparaîtront plus dans la bibliothèque. Aucun fichier n\'est supprimé. Favoris, compteurs d\'écoutes et playlists reviendront si vous ajoutez de nouveau ce dossier.</string>
     <string name="remove_from_playlist">Retirer de la playlist</string>
     <string name="remove_from_queue">Retirer de la file d\'attente</string>
     <string name="remove_from_queue_short">Retirer de la file</string>
@@ -284,7 +286,7 @@
     <string name="rg_clip_desc">Limite le gain selon la crête mesurée</string>
     <string name="rg_fallback">Gain des morceaux sans étiquette</string>
     <string name="rg_track">Par morceau</string>
-    <string name="scan_last">Dernière analyse : %1$s ajoutés, %2$s mis à jour, %3$s supprimés (%4$s au total)</string>
+    <string name="scan_last">Dernière analyse : %1$s ajoutés, %2$s mis à jour, %3$s retirés (%4$s au total)</string>
     <string name="scan_my_music">Analyser ma musique</string>
     <string name="scan_new">Rechercher les nouveaux morceaux</string>
     <string name="scan_running">Analyse en cours : %1$s / %2$s</string>
@@ -394,5 +396,10 @@
         <item quantity="one">%1$s morceau</item>
         <item quantity="other">%1$s morceaux</item>
         <item quantity="many">%1$s morceaux</item>
+    </plurals>
+    <plurals name="scan_unavailable">
+        <item quantity="one">Dossier indisponible ou vide : %1$s. Ses morceaux sont conservés, avec favoris et playlists.</item>
+        <item quantity="many">Dossiers indisponibles ou vides : %1$s. Leurs morceaux sont conservés, avec favoris et playlists.</item>
+        <item quantity="other">Dossiers indisponibles ou vides : %1$s. Leurs morceaux sont conservés, avec favoris et playlists.</item>
     </plurals>
 </resources>

@@ -77,6 +77,7 @@ import fr.audiophile.lecteur.ui.components.formatDureeLongue
 import fr.audiophile.lecteur.ui.components.poigneeReorganisation
 import fr.audiophile.lecteur.ui.components.rememberEtatReorganisation
 import fr.audiophile.lecteur.ui.components.rememberGestionPlaylists
+import fr.audiophile.lecteur.ui.components.rememberRetour
 import fr.audiophile.lecteur.ui.Domaines
 import fr.audiophile.lecteur.ui.donnees
 import java.io.File
@@ -202,7 +203,7 @@ fun OngletPlaylists() {
 
 @Composable
 fun EcranPlaylist(id: Long) {
-    val nav = LocalNav.current
+    val retour = rememberRetour()
     val listes = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
     val info = listes.firstOrNull { it.id == id }
     val morceaux = donnees(emptyList<TrackInfo>(), Domaines.PLAYLISTS, id) { playlistTracks(id) }
@@ -253,7 +254,7 @@ fun EcranPlaylist(id: Long) {
         }
     }
     if (menu && info != null) MenuPlaylist(info, gestion) { menu = false }
-    DialoguesPlaylists(gestion) { nav.popBackStack() }
+    DialoguesPlaylists(gestion) { retour() }
 }
 
 /**

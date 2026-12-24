@@ -14,8 +14,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,11 +46,16 @@ object CachePochettes {
     private val absentes = HashSet<String>()
     private val limite = Semaphore(4)
 
+    /** Incrémentée quand le cache est vidé : les pochettes affichées se relisent. */
+    var version by mutableIntStateOf(0)
+        private set
+
     fun enMemoire(cle: String, taille: ArtSize): ImageBitmap? = memoire.get("$cle/$taille")
 
     suspend fun charger(cle: String, taille: ArtSize): ImageBitmap? {
         if (cle.isEmpty()) return null
         val k = "$cle/$taille"
+        val v = version
         memoire.get(k)?.let { return it }
         synchronized(absentes) { if (k in absentes) return null }
         return withContext(Dispatchers.IO) {
@@ -59,16 +67,25 @@ object CachePochettes {
                         null
                     }
                     val bmp = octets?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap()
-                    if (bmp != null) memoire.put(k, bmp) else synchronized(absentes) { absentes += k }
+                    // Cache vidé pendant la lecture : image peut-être périmée.
+                    synchronized(absentes) {
+                        if (v == version) {
+                            if (bmp != null) memoire.put(k, bmp) else absentes += k
+                        }
+                    }
                     bmp
                 }
             }
         }
     }
 
+    /** Oublie tout : pochettes changées sur disque, ou cache de Rust vidé. */
     fun vider() {
-        memoire.evictAll()
-        synchronized(absentes) { absentes.clear() }
+        synchronized(absentes) {
+            version++
+            memoire.evictAll()
+            absentes.clear()
+        }
     }
 }
 
@@ -87,8 +104,12 @@ fun Pochette(
     // de morceau. Ici, une nouvelle clé repart de l'image en mémoire (ou du
     // motif d'attente) et charge la bonne.
     val image = remember(k, taille) { mutableStateOf(CachePochettes.enMemoire(k, taille)) }
-    LaunchedEffect(k, taille) {
-        if (image.value == null) image.value = CachePochettes.charger(k, taille)
+    // Après une analyse, l'image en place reste affichée le temps de relire.
+    val version = CachePochettes.version
+    val affichee = remember(k, taille) { mutableIntStateOf(version) }
+    LaunchedEffect(k, taille, version) {
+        if (image.value == null || affichee.intValue != version) image.value = CachePochettes.charger(k, taille)
+        affichee.intValue = version
     }
     Box(modifier.clip(forme)) {
         Crossfade(targetState = image.value, label = "pochette") { img ->

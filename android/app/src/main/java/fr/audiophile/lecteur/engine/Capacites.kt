@@ -244,6 +244,23 @@ object Capacites {
         }
     }
 
+    private fun identite(d: AudioDeviceInfo) = "${d.type}/${d.productName}"
+
+    /** Casque, écouteurs ou DAC par lequel la musique sort, `null` sinon (haut-parleur). */
+    fun casqueActif(context: Context): String? {
+        val sortie = sortieActive(context.getSystemService(AudioManager::class.java)) ?: return null
+        return when (typeSortie(sortie)) {
+            OutputKind.FILAIRE, OutputKind.BLUETOOTH, OutputKind.USB -> identite(sortie)
+            else -> null
+        }
+    }
+
+    /** La sortie relevée par [casqueActif] est-elle toujours branchée ? */
+    fun estBranche(context: Context, casque: String): Boolean =
+        context.getSystemService(AudioManager::class.java)
+            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { identite(it) == casque }
+
     /** Sortie USB actuelle, pour le mode bit-perfect. */
     fun sortieUsb(context: Context): AudioDeviceInfo? {
         val am = context.getSystemService(AudioManager::class.java)

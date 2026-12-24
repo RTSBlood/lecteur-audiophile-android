@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Seek, SeekFrom};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,7 +23,7 @@ use parking_lot::Mutex;
 
 use crate::audio::chmap::ChMap;
 use crate::audio::quality;
-use crate::demux::cue::{self, CueSheet};
+use crate::demux::cue::{self, CueSheet, CueTrack};
 use crate::demux::{Demuxer, ReplayGainInfo, StreamInfo};
 use crate::error::Result;
 use crate::util::{hash_hex, sort_key};
@@ -119,6 +120,9 @@ pub struct ScannedTrack {
     pub sort_album: String,
     pub mtime: i64,
     pub size: i64,
+    /// Aucune étiquette de titre, d'artiste ni d'album dans le fichier (non
+    /// enregistré en base).
+    pub untagged: bool,
 }
 
 #[derive(Default)]
@@ -266,6 +270,16 @@ fn tech_from(props: &FileProperties, codec: &str, label: &str, container: &str, 
     })
 }
 
+/// Appelle lofty en interceptant ses paniques : la version 0.21 en déclenche
+/// sur des fichiers valides (Opus de plus de 8 canaux) comme abîmés (date
+/// ID3 coupée au milieu d'un caractère). FFmpeg prend alors le relais.
+fn guard_lofty<T>(path: &Path, f: impl FnOnce() -> Option<T>) -> Option<T> {
+    std::panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        log::warn!("lofty a échoué sur {} : repli sur FFmpeg", path.display());
+        None
+    })
+}
+
 /// Lecture rapide par lofty : étiquettes et, pour les formats qu'il décrit
 /// entièrement, caractéristiques techniques (sans ouvrir FFmpeg). `None` en
 /// second élément : FFmpeg reste nécessaire (Dolby/DTS, DSD, Matroska,
@@ -372,24 +386,33 @@ fn lofty_read(path: &Path) -> Option<(Tags, Option<TechInfo>)> {
     Some((tags_of(&tagged), tech))
 }
 
+/// Étiquettes seules (pochette, paroles), sans analyse du flux audio.
+fn lofty_tags(path: &Path) -> Option<TaggedFile> {
+    guard_lofty(path, || {
+        Probe::open(path)
+            .ok()?
+            .options(ParseOptions::new().read_properties(false))
+            .read()
+            .ok()
+    })
+}
+
 /// Pochette intégrée : couverture avant en priorité.
 pub fn embedded_picture(path: &Path) -> Option<Vec<u8>> {
-    if let Ok(probe) = Probe::open(path) {
-        if let Ok(tagged) = probe.options(ParseOptions::new().read_properties(false)).read() {
-            let mut best: Option<Vec<u8>> = None;
-            for tag in tagged.tags() {
-                for pic in tag.pictures() {
-                    if pic.pic_type() == PictureType::CoverFront {
-                        return Some(pic.data().to_vec());
-                    }
-                    if best.is_none() {
-                        best = Some(pic.data().to_vec());
-                    }
+    if let Some(tagged) = lofty_tags(path) {
+        let mut best: Option<Vec<u8>> = None;
+        for tag in tagged.tags() {
+            for pic in tag.pictures() {
+                if pic.pic_type() == PictureType::CoverFront {
+                    return Some(pic.data().to_vec());
+                }
+                if best.is_none() {
+                    best = Some(pic.data().to_vec());
                 }
             }
-            if best.is_some() {
-                return best;
-            }
+        }
+        if best.is_some() {
+            return best;
         }
     }
     Demuxer::open(&path.to_string_lossy()).ok()?.attached_picture()
@@ -397,11 +420,7 @@ pub fn embedded_picture(path: &Path) -> Option<Vec<u8>> {
 
 /// Paroles intégrées en texte (USLT, ©lyr, LYRICS…).
 pub fn embedded_lyrics(path: &Path) -> Option<String> {
-    let tagged = Probe::open(path)
-        .ok()?
-        .options(ParseOptions::new().read_properties(false))
-        .read()
-        .ok()?;
+    let tagged = lofty_tags(path)?;
     for tag in tagged.tags() {
         if let Some(l) = tag.get_string(&ItemKey::Lyrics) {
             if !l.trim().is_empty() {
@@ -502,7 +521,7 @@ fn finish_keys(t: &mut ScannedTrack) {
 /// (`avformat_find_stream_info`, beaucoup plus coûteux) n'est ouvert que
 /// pour les autres (Dolby, DTS, DSD, Matroska…).
 pub fn scan_file(path: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Result<ScannedTrack> {
-    let (lt, fast) = match lofty_read(path) {
+    let (lt, fast) = match guard_lofty(path, || lofty_read(path)) {
         Some((tags, tech)) => (tags, tech),
         None => (Tags::default(), None),
     };
@@ -532,16 +551,15 @@ pub fn scan_file(path: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Resul
         size,
         ..Default::default()
     };
-    t.title = lt
-        .title
-        .or_else(|| ff_tag(&fft, &["title"]))
-        .unwrap_or_else(|| {
-            path.file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        });
+    let title = lt.title.or_else(|| ff_tag(&fft, &["title"]));
     t.artist = lt.artist.or_else(|| ff_tag(&fft, &["artist", "performer"])).unwrap_or_default();
     t.album = lt.album.or_else(|| ff_tag(&fft, &["album"])).unwrap_or_default();
+    t.untagged = title.is_none() && t.artist.is_empty() && t.album.is_empty();
+    t.title = title.unwrap_or_else(|| {
+        path.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     t.album_artist = lt
         .album_artist
         .or_else(|| ff_tag(&fft, &["album_artist", "albumartist", "album artist"]))
@@ -574,36 +592,56 @@ pub fn scan_file(path: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Resul
     Ok(t)
 }
 
+/// Décrit `t` d'après la piste `ct` de la feuille (titre à part).
+fn apply_sheet(t: &mut ScannedTrack, sheet: &CueSheet, ct: &CueTrack) {
+    if let Some(p) = ct.performer.as_ref().or(sheet.performer.as_ref()) {
+        t.artist = p.clone();
+    }
+    if let Some(p) = sheet.performer.as_ref() {
+        t.album_artist = p.clone();
+    }
+    if let Some(a) = sheet.title.as_ref() {
+        t.album = a.clone();
+    }
+    if let Some(g) = sheet.genre.as_ref() {
+        t.genre = g.clone();
+    }
+    if let Some(y) = sheet.date.as_deref().and_then(parse_year) {
+        t.year = y;
+    }
+    t.track_no = ct.number;
+}
+
+/// Analyse un fichier d'un album déjà découpé (une feuille, un fichier par
+/// piste) : le fichier entier, avec ses propres étiquettes et son
+/// ReplayGain. La feuille ne sert qu'à nommer un fichier sans étiquettes.
+pub fn scan_split(sheet: &CueSheet, audio: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Result<ScannedTrack> {
+    let mut t = scan_file(audio, mtime, size, ctx)?;
+    if t.untagged {
+        if let Some(ct) = sheet.tracks.iter().find(|c| c.file == audio) {
+            apply_sheet(&mut t, sheet, ct);
+            if let Some(title) = ct.title.clone() {
+                t.title = title;
+            }
+            finish_keys(&mut t);
+        }
+    }
+    Ok(t)
+}
+
 /// Analyse un fichier découpé par une feuille CUE : une entrée par piste.
 pub fn scan_cue(sheet: &CueSheet, audio: &Path, mtime: i64, size: i64, ctx: &ScanContext) -> Result<Vec<ScannedTrack>> {
     let base = scan_file(audio, mtime, size, ctx)?;
     let file_dur = base.duration_ms;
     let mut out = Vec::new();
-    let mut n = 0u32;
-    for (i, ct) in sheet.tracks.iter().enumerate() {
-        if ct.file != audio {
-            continue;
-        }
-        n += 1;
+    for (i, cue_index) in cue::tracks_of(sheet, audio) {
+        let ct = &sheet.tracks[i];
         let start_ms = (ct.start * 1000.0).round() as i64;
         let end_ms = cue::track_end(sheet, i).map(|e| (e * 1000.0).round() as i64);
         let mut t = base.clone();
-        t.cue_index = ct.number.max(n);
+        t.cue_index = cue_index;
+        apply_sheet(&mut t, sheet, ct);
         t.title = ct.title.clone().unwrap_or_else(|| format!("Piste {}", ct.number));
-        t.artist = ct
-            .performer
-            .clone()
-            .or_else(|| sheet.performer.clone())
-            .unwrap_or_else(|| base.artist.clone());
-        t.album_artist = sheet.performer.clone().unwrap_or_else(|| base.album_artist.clone());
-        t.album = sheet.title.clone().unwrap_or_else(|| base.album.clone());
-        if let Some(g) = sheet.genre.clone() {
-            t.genre = g;
-        }
-        if let Some(y) = sheet.date.as_deref().and_then(parse_year) {
-            t.year = y;
-        }
-        t.track_no = ct.number;
         t.start_ms = start_ms;
         t.end_ms = end_ms;
         t.duration_ms = end_ms.unwrap_or(file_dur) - start_ms;

@@ -2,6 +2,7 @@ package fr.audiophile.lecteur.engine
 
 import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.tr
+import fr.audiophile.lecteur.trn
 import android.content.Context
 import android.util.Log
 import fr.audiophile.lecteur.Langue
@@ -16,6 +17,7 @@ import fr.audiophile.lecteur.core.PlayerSnapshot
 import fr.audiophile.lecteur.core.QueueState
 import fr.audiophile.lecteur.core.ScanSummary
 import fr.audiophile.lecteur.core.SignalPath
+import fr.audiophile.lecteur.ui.components.CachePochettes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,10 @@ sealed class EtatAnalyse {
     data class EnCours(val fait: Int, val total: Int, val fichier: String) : EtatAnalyse()
     data class Terminee(val resume: ScanSummary) : EtatAnalyse()
 }
+
+/** Message signalant les dossiers que l'analyse n'a pas pu lire, ou `null`. */
+fun dossiersIndisponibles(resume: ScanSummary): String? =
+    resume.unavailable.takeIf { it.isNotEmpty() }?.let { trn(R.plurals.scan_unavailable, it.size, it.joinToString(", ")) }
 
 /**
  * Versions des parties de la bibliothèque : une liste n'est rechargée que si
@@ -128,8 +134,17 @@ object Moteur {
                 is EngineEvent.TrajetSignal -> _signal.value = event.path
                 is EngineEvent.AnalyseProgression -> _analyse.value =
                     EtatAnalyse.EnCours(event.done.toInt(), event.total.toInt(), event.current)
-                is EngineEvent.AnalyseTerminee -> _analyse.value = EtatAnalyse.Terminee(event.summary)
+                is EngineEvent.AnalyseTerminee -> {
+                    _analyse.value = EtatAnalyse.Terminee(event.summary)
+                    dossiersIndisponibles(event.summary)?.let { _erreurs.tryEmit(it) }
+                }
+                is EngineEvent.AnalyseEchouee -> {
+                    _analyse.value = EtatAnalyse.Inactive
+                    _erreurs.tryEmit(event.message)
+                }
                 is EngineEvent.BibliothequeModifiee -> {
+                    // Après une analyse, des pochettes ont pu être ajoutées ou changées.
+                    if (LibraryDomain.MORCEAUX in event.domains) CachePochettes.vider()
                     _versions.update { v -> event.domains.fold(v) { acc, d -> acc.plus(d) } }
                     if (LibraryDomain.FAVORIS in event.domains || LibraryDomain.MORCEAUX in event.domains) {
                         rechargerFavoris()

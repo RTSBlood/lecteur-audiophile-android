@@ -209,8 +209,9 @@ core/                           Rust core (cdylib liblecteur_core.so)
     audio/decode/mod.rs  ad_lavc.rs  ad_spdif.rs  ad_dsd.rs  ad_mediacodec.rs
     audio/filter/mod.rs  resample.rs  biquad.rs  eq.rs  crossfeed.rs  binaural.rs  dynamics.rs
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
-    player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs
-    library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  metadata.rs  artwork.rs
+    player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
+    library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
+            artwork.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 Kotlin bindings generator (host)
 android/                        Gradle project
@@ -222,7 +223,7 @@ android/                        Gradle project
       playback/ PlaybackService.kt  RustPlayer.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
       ui/theme/ Theme.kt
-      ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt
+      ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt  Navigation.kt
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
       ui/lecture/ MiniLecteur.kt  EcranLecture.kt  Paroles.kt  Feuilles.kt
@@ -425,7 +426,9 @@ selection, settings) have unit tests; since the core is linked to FFmpeg for
 Android, they run on the host in a small throwaway crate that includes these
 modules through `#[path]` (replacing `PcmBlock`, `StreamInfo` and the
 extraction of embedded lyrics with FFmpeg-free copies), with
-`uniffi::setup_scaffolding!()` for the exported types. The "release" APK is
+`uniffi::setup_scaffolding!()` for the exported types. The whole engine
+(`player/tests.rs`) and the library (`library/tests.rs`) are tested the same
+way, with a stand-in demuxer and decoder described at the top of these files. The "release" APK is
 signed with the debug key so that it can be installed directly; use your own
 key for public distribution.
 
@@ -434,6 +437,37 @@ The version number is in `android/app/build.gradle.kts` (`versionCode`,
 both stay identical and the version is shown in Settings › About.
 
 ## 5. Version history
+
+### 3.5.0 (version code 8) — favorites kept, reliable queue, 15 fixes
+
+- **Nothing is erased by a scan anymore.** When the SD card (or a folder) is
+  missing, its tracks are left untouched and the folder is reported. A deleted
+  file is only hidden: favorite, play count and playlists come back with it. A
+  moved or renamed file keeps them. Removing a folder in the settings asks for
+  confirmation. The database is upgraded automatically.
+- Editing the queue in the last seconds of a track (remove, move, play next,
+  shuffle, repeat, sleep timer) no longer stops the music or skips tracks:
+  what was already decoded is replaced, with a very short dip only when needed.
+- Play counts: one play per listen, after 30 seconds or half of the track.
+  Seeking no longer adds plays; the first track after launch and each round of
+  "repeat one" are counted.
+- The player no longer stays "playing" without sound: DSD that the DAC refuses
+  is played as PCM on every track, a failed seek restarts the file, a track
+  that cannot be prepared is skipped.
+- "USB bit-perfect mode" and "Exclusive mode" apply immediately, also when a
+  DAC is plugged in or unplugged during playback. In bit-perfect mode, a
+  24-bit track following a 16-bit one keeps its 24 bits.
+- A file that crashes the tag reader (Opus with more than 8 channels, damaged
+  MP3 date) no longer blocks the scan: FFmpeg reads it. A folder added during
+  a scan is scanned right after it.
+- A .cue sheet next to an album already split into tracks no longer damages
+  its titles, durations and ReplayGain; it only names untagged files.
+- Added or changed artwork appears after a scan. "Unknown artist" and "No
+  genre" each have a single row (duplicates could crash the list).
+- "Open with": rotating the phone no longer restarts the file. Headphones
+  unplugged during a call: the music no longer resumes on the speaker. The
+  volume no longer stays low after a notification. Tapping back twice quickly
+  no longer leaves a black screen.
 
 ### 3.4.0 (version code 7) — multichannel handed to Android
 
