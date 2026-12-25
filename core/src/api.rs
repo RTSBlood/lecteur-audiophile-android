@@ -23,8 +23,8 @@ use crate::demux::Demuxer;
 use crate::error::{CoreError, EngineError};
 use crate::library::artwork::ExternalArt;
 use crate::library::models::*;
-use crate::library::scan_gate::ScanGate;
-use crate::library::{badges, format_summary, Library};
+use crate::library::scan_gate::{ScanGate, ScanKind};
+use crate::library::{badges, format_summary, scanner, Library};
 use crate::lyrics::{self, LyricCursor, LyricsData};
 use crate::platform::{AudioSettings, DeviceCaps, DisplaySettings, EqBand, PlatformBridge, TapAction};
 use crate::player::{
@@ -131,8 +131,11 @@ pub enum EngineEvent {
     AnalyseProgression { done: u32, total: u32, current: String },
     AnalyseTerminee { summary: ScanSummary },
     /// L'analyse s'est arrêtée sur une erreur : plus aucune progression.
+    /// Message vide : vérification au lancement, rien à annoncer.
     AnalyseEchouee { message: String },
-    BibliothequeModifiee { domains: Vec<LibraryDomain> },
+    /// `growing` : des morceaux s'ajoutent pendant une analyse ; ceux déjà
+    /// affichés n'ont pas changé.
+    BibliothequeModifiee { domains: Vec<LibraryDomain>, growing: bool },
     Erreur { message: String },
 }
 
@@ -167,6 +170,8 @@ impl External {
 enum DispatchMsg {
     Player(PlayerEvent),
     Library(Vec<LibraryDomain>),
+    /// Morceaux enregistrés au fil de l'analyse.
+    Growing,
     Scan(EngineEvent),
 }
 
@@ -431,6 +436,7 @@ fn spawn_dispatcher(
                 let mut state = false;
                 let mut queue = false;
                 let mut domains = BTreeSet::new();
+                let mut growing = false;
                 for m in batch {
                     match m {
                         DispatchMsg::Player(ev) => match ev {
@@ -461,16 +467,17 @@ fn spawn_dispatcher(
                             }
                             domains.extend(d);
                         }
+                        DispatchMsg::Growing => growing = true,
                         DispatchMsg::Scan(e) => deliver(&listener, e),
                     }
                 }
+                if growing && !domains.contains(&LibraryDomain::Morceaux) {
+                    let domains = vec![LibraryDomain::Morceaux];
+                    deliver(&listener, EngineEvent::BibliothequeModifiee { domains, growing });
+                }
                 if !domains.is_empty() {
-                    deliver(
-                        &listener,
-                        EngineEvent::BibliothequeModifiee {
-                            domains: domains.into_iter().collect(),
-                        },
-                    );
+                    let domains = domains.into_iter().collect();
+                    deliver(&listener, EngineEvent::BibliothequeModifiee { domains, growing: false });
                 }
                 if queue {
                     deliver(&listener, EngineEvent::FileModifiee { state: queue_state(&shared) });
@@ -490,14 +497,40 @@ const ALL_DOMAINS: [LibraryDomain; 4] = [
     LibraryDomain::Historique,
 ];
 
-/// Une passe d'analyse, avec la liste de dossiers du moment.
+/// Rythme d'affichage des morceaux trouvés pendant une analyse : vite au début,
+/// puis de moins en moins souvent, car relire une grande bibliothèque coûte.
+struct GrowthPace {
+    due: Instant,
+    wait: Duration,
+}
+
+impl GrowthPace {
+    const FIRST: Duration = Duration::from_secs(1);
+    const MAX: Duration = Duration::from_secs(30);
+
+    fn new(now: Instant) -> Self {
+        GrowthPace { due: now + Self::FIRST, wait: Self::FIRST }
+    }
+
+    fn is_due(&mut self, now: Instant) -> bool {
+        if now < self.due {
+            return false;
+        }
+        self.wait = (self.wait * 2).min(Self::MAX);
+        self.due = now + self.wait;
+        true
+    }
+}
+
+/// Une passe d'analyse, avec la liste de dossiers du moment. Renvoie aussi si
+/// l'écran est à recharger.
 fn scan_once(
     library: &Library,
     gate: &ScanGate,
-    full: bool,
+    kind: ScanKind,
     tx: &Sender<DispatchMsg>,
     player: &Sender<Command>,
-) -> Result<ScanSummary, CoreError> {
+) -> (Result<ScanSummary, CoreError>, bool) {
     let last = Mutex::new(Instant::now() - Duration::from_secs(1));
     let progress = |done: u32, total: u32, name: &str| {
         let mut l = last.lock();
@@ -510,35 +543,63 @@ fn scan_once(
             }));
         }
     };
-    let roots = library.roots()?;
-    let (summary, moved) = library.scan(&roots, full, gate.cancel_flag(), &progress);
+    let pace = std::cell::RefCell::new(GrowthPace::new(Instant::now()));
+    let saved = || {
+        if pace.borrow_mut().is_due(Instant::now()) {
+            let _ = tx.send(DispatchMsg::Growing);
+        }
+    };
+    let (roots, unhidden) = match library.roots().and_then(|r| Ok((r, library.unhidden_roots()?))) {
+        Ok(v) => v,
+        Err(e) => return (Err(e), false),
+    };
+    let req = scanner::Request {
+        roots: &roots,
+        unhidden: &unhidden,
+        full: kind == ScanKind::Full,
+        cancel: gate.cancel_flag(),
+        progress: &progress,
+        saved: &saved,
+    };
+    let out = library.scan(&req, kind == ScanKind::Quiet);
     // La file en cours suit les fichiers déplacés.
-    if !moved.is_empty() {
-        let ids: Vec<i64> = moved.iter().map(|(_, now)| *now).collect();
-        let items: HashMap<i64, Arc<PlayItem>> = library.play_items(&ids)?.into_iter().map(|i| (i.track_id, i)).collect();
-        let updates = moved.iter().filter_map(|(old, now)| Some((*old, items.get(now)?.clone()))).collect();
-        let _ = player.send(Command::UpdateItems(updates));
+    if !out.moved.is_empty() {
+        let ids: Vec<i64> = out.moved.iter().map(|(_, now)| *now).collect();
+        match library.play_items(&ids) {
+            Ok(items) => {
+                let items: HashMap<i64, Arc<PlayItem>> = items.into_iter().map(|i| (i.track_id, i)).collect();
+                let updates = out.moved.iter().filter_map(|(old, now)| Some((*old, items.get(now)?.clone()))).collect();
+                let _ = player.send(Command::UpdateItems(updates));
+            }
+            Err(e) => log::warn!("file en cours : {e}"),
+        }
     }
-    summary
+    (out.summary, out.changed)
 }
 
 /// Thread d'analyse : la passe demandée, puis celles demandées entre-temps
 /// (dossier ajouté pendant l'analyse). Quoi qu'il arrive, la place est
 /// libérée et un événement de fin est envoyé.
-fn run_scans(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<DispatchMsg>, player: &Sender<Command>) {
-    let mut full = full;
+fn run_scans(library: &Library, gate: &ScanGate, kind: ScanKind, tx: &Sender<DispatchMsg>, player: &Sender<Command>) {
+    let mut kind = kind;
     let mut done: Option<ScanSummary> = None;
     loop {
-        // Annoncée dès le parcours des dossiers, avant le premier fichier lu.
-        let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseProgression {
-            done: 0,
-            total: 0,
-            current: String::new(),
-        }));
-        let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_once(library, gate, full, tx, player)))
-            .unwrap_or_else(|_| Err(CoreError::Metadata(crate::i18n::t("unknown").into())));
+        let quiet = kind == ScanKind::Quiet;
+        if !quiet {
+            // Annoncée dès le parcours des dossiers, avant le premier fichier lu.
+            let _ = tx.send(DispatchMsg::Scan(EngineEvent::AnalyseProgression {
+                done: 0,
+                total: 0,
+                current: String::new(),
+            }));
+        }
+        let (pass, changed) =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_once(library, gate, kind, tx, player)))
+                .unwrap_or_else(|_| (Err(CoreError::Metadata(crate::i18n::t("unknown").into())), true));
         let next = gate.next();
-        let _ = tx.send(DispatchMsg::Library(ALL_DOMAINS.to_vec()));
+        if changed || !quiet {
+            let _ = tx.send(DispatchMsg::Library(ALL_DOMAINS.to_vec()));
+        }
         let end = match pass {
             Ok(s) => {
                 let summary = match done.take() {
@@ -548,16 +609,23 @@ fn run_scans(library: &Library, gate: &ScanGate, full: bool, tx: &Sender<Dispatc
                 done = Some(summary.clone());
                 EngineEvent::AnalyseTerminee { summary }
             }
-            Err(e) => EngineEvent::AnalyseEchouee {
-                message: crate::i18n::tf("scan_failed", &[&e]),
-            },
+            Err(e) => {
+                log::warn!("analyse : {e}");
+                EngineEvent::AnalyseEchouee {
+                    // Une vérification que personne n'a demandée échoue sans bruit.
+                    message: if quiet { String::new() } else { crate::i18n::tf("scan_failed", &[&e]) },
+                }
+            }
         };
         match next {
-            Some(f) => {
-                full = f;
+            Some(k) => {
+                kind = k;
                 // Seule la dernière passe annonce la fin ; une erreur, elle,
                 // est toujours signalée.
                 if let EngineEvent::AnalyseEchouee { message } = end {
+                    if message.is_empty() {
+                        continue;
+                    }
                     let _ = tx.send(DispatchMsg::Scan(EngineEvent::Erreur { message }));
                 }
             }
@@ -627,25 +695,22 @@ impl MusicEngine {
     /// Lance l'analyse en arrière-plan ; la progression arrive par événements.
     /// Si une analyse est en cours, la demande est traitée juste après elle.
     pub fn start_scan(&self, full: bool) -> R<()> {
-        if !self.scan_gate.request(full) {
-            return Ok(());
-        }
-        let library = self.library.clone();
-        let tx = self.dispatch.clone();
-        let gate = self.scan_gate.clone();
-        let player = self.player.sender();
-        let spawned = std::thread::Builder::new()
-            .name("lecteur-analyse".into())
-            .spawn(move || run_scans(&library, &gate, full, &tx, &player));
-        if let Err(e) = spawned {
-            self.scan_gate.release();
-            return Err(CoreError::Io(e).into());
-        }
-        Ok(())
+        self.request_scan(if full { ScanKind::Full } else { ScanKind::Changes })
     }
 
-    fn notify(&self, domains: &[LibraryDomain]) {
-        let _ = self.dispatch.send(DispatchMsg::Library(domains.to_vec()));
+    /// Vérification au lancement : cherche les nouveaux morceaux sans rien
+    /// annoncer s'il n'y en a pas. Sans dossier choisi, ne fait rien.
+    pub fn scan_quietly(&self) -> R<()> {
+        if self.library.roots()?.is_empty() {
+            return Ok(());
+        }
+        self.request_scan(ScanKind::Quiet)
+    }
+
+    /// Lit désormais le dossier choisi `path` malgré son fichier `.nomedia`.
+    pub fn include_hidden_folder(&self, path: String) -> R<()> {
+        self.library.unhide_root(&path)?;
+        self.start_scan(false)
     }
 
     pub fn stats(&self) -> R<LibraryStats> {
@@ -954,12 +1019,14 @@ impl MusicEngine {
     /// d'appui long « Lire » / « Lecture aléatoire »).
     pub fn play_collection(&self, collection: TrackSet, shuffle: bool) -> R<()> {
         let ids = self.collection_ids(&collection)?;
-        let start = if shuffle {
-            rand::Rng::gen_range(&mut rand::thread_rng(), 0..ids.len())
-        } else {
-            0
-        };
-        self.play_tracks(ids, start as u32, shuffle)
+        self.play_all(ids, shuffle)
+    }
+
+    /// Demande faite à l'assistant vocal ou depuis la voiture ; vide :
+    /// n'importe quoi.
+    pub fn play_request(&self, query: String) -> R<()> {
+        let (ids, shuffle) = self.library.tracks_for_request(&query)?;
+        self.play_all(ids, shuffle)
     }
 
     /// « Lire ensuite » ou « Ajouter à la file d'attente » pour toute une
@@ -1031,6 +1098,12 @@ impl MusicEngine {
 
     pub fn set_volume(&self, volume: f32) -> R<()> {
         Ok(self.player.send(Command::SetVolume(volume))?)
+    }
+
+    /// Écran allumé ou éteint : le moteur se réveille moins souvent, et passe
+    /// si on le lui a demandé en sortie économe.
+    pub fn set_screen_on(&self, on: bool) -> R<()> {
+        Ok(self.player.send(Command::Screen(on))?)
     }
 
     /// Atténuation temporaire (perte transitoire du focus audio).
@@ -1261,8 +1334,40 @@ impl MusicEngine {
 }
 
 impl MusicEngine {
+    fn notify(&self, domains: &[LibraryDomain]) {
+        let _ = self.dispatch.send(DispatchMsg::Library(domains.to_vec()));
+    }
+
+    fn request_scan(&self, kind: ScanKind) -> R<()> {
+        if !self.scan_gate.request(kind) {
+            return Ok(());
+        }
+        let library = self.library.clone();
+        let tx = self.dispatch.clone();
+        let gate = self.scan_gate.clone();
+        let player = self.player.sender();
+        let spawned = std::thread::Builder::new()
+            .name("lecteur-analyse".into())
+            .spawn(move || run_scans(&library, &gate, kind, &tx, &player));
+        if let Err(e) = spawned {
+            self.scan_gate.release();
+            return Err(CoreError::Io(e).into());
+        }
+        Ok(())
+    }
+
     /// Identifiants des morceaux d'une collection, dans l'ordre de lecture
     /// (numéros de disque et de piste pour un album, ordre de la playlist…).
+    /// Lit toute une liste, depuis le début ou en aléatoire.
+    fn play_all(&self, ids: Vec<i64>, shuffle: bool) -> R<()> {
+        let start = if shuffle && !ids.is_empty() {
+            rand::Rng::gen_range(&mut rand::thread_rng(), 0..ids.len())
+        } else {
+            0
+        };
+        self.play_tracks(ids, start as u32, shuffle)
+    }
+
     fn collection_ids(&self, collection: &TrackSet) -> R<Vec<i64>> {
         let tracks = match collection {
             TrackSet::Album { key } => self.library.album_tracks(key)?,
@@ -1276,5 +1381,94 @@ impl MusicEngine {
             return Err(CoreError::Invalid(crate::i18n::t("no_track_in_selection").into()).into());
         }
         Ok(tracks.into_iter().map(|t| t.id).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::{OutputRequest, PreparedOutput};
+
+    struct Android;
+
+    impl PlatformBridge for Android {
+        fn prepare_output(&self, _: OutputRequest) -> PreparedOutput {
+            PreparedOutput::neutral()
+        }
+    }
+
+    #[derive(Default)]
+    struct Journal(Mutex<Vec<EngineEvent>>);
+
+    impl EngineListener for Journal {
+        fn on_event(&self, event: EngineEvent) {
+            self.0.lock().push(event);
+        }
+    }
+
+    impl Journal {
+        /// Attend la fin d'une analyse et renvoie tout ce qui a été annoncé.
+        fn wait_scan(&self) -> (Vec<EngineEvent>, ScanSummary) {
+            let start = Instant::now();
+            loop {
+                let mut v = self.0.lock();
+                if let Some(EngineEvent::AnalyseTerminee { summary }) =
+                    v.iter().find(|e| matches!(e, EngineEvent::AnalyseTerminee { .. })).cloned()
+                {
+                    return (std::mem::take(&mut *v), summary);
+                }
+                drop(v);
+                assert!(start.elapsed() < Duration::from_secs(10), "analyse sans fin");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    fn reloads(events: &[EngineEvent]) -> usize {
+        events.iter().filter(|e| matches!(e, EngineEvent::BibliothequeModifiee { .. })).count()
+    }
+
+    #[test]
+    fn verification_au_lancement_discrete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("musique");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("a.opus"), b"x").unwrap();
+        let journal = Arc::new(Journal::default());
+        let config = EngineConfig {
+            data_dir: tmp.path().join("d").to_string_lossy().into_owned(),
+            cache_dir: tmp.path().join("c").to_string_lossy().into_owned(),
+            caps: Default::default(),
+        };
+        let e = MusicEngine::new(config, Arc::new(Android), journal.clone()).unwrap();
+        // Aucun dossier choisi : rien à faire.
+        e.scan_quietly().unwrap();
+        assert!(!e.is_scanning());
+        e.set_library_folders(vec![music.to_string_lossy().into_owned()]).unwrap();
+        e.scan_quietly().unwrap();
+        let (events, s) = journal.wait_scan();
+        assert_eq!((s.added, s.quiet), (1, true));
+        assert_eq!(reloads(&events), 1);
+        // Rien de nouveau : l'écran n'est pas rechargé, aucune progression.
+        e.scan_quietly().unwrap();
+        let (events, s) = journal.wait_scan();
+        assert_eq!((s.added, s.total, s.quiet), (0, 1, true));
+        assert_eq!(reloads(&events), 0);
+        assert!(!events.iter().any(|e| matches!(e, EngineEvent::AnalyseProgression { .. })));
+        // Demandée par l'utilisateur, l'analyse est toujours annoncée.
+        e.start_scan(false).unwrap();
+        let (events, s) = journal.wait_scan();
+        assert!(!s.quiet);
+        assert_eq!(reloads(&events), 1);
+        assert!(events.iter().any(|e| matches!(e, EngineEvent::AnalyseProgression { .. })));
+        e.shutdown();
+    }
+
+    #[test]
+    fn rythme_des_ajouts_pendant_l_analyse() {
+        let t0 = Instant::now();
+        let mut p = GrowthPace::new(t0);
+        let shown: Vec<u64> = (0..200).filter(|s| p.is_due(t0 + Duration::from_secs(*s))).collect();
+        assert_eq!(shown, vec![1, 3, 7, 15, 31, 61, 91, 121, 151, 181]);
     }
 }

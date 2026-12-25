@@ -4,6 +4,7 @@ import fr.audiophile.lecteur.tr
 import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.trn
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -203,9 +206,9 @@ private fun OngletAccueil(allerA: (Int) -> Unit) {
     var menuMorceau by remember { mutableStateOf<TrackInfo?>(null) }
     var menuIntelligente by remember { mutableStateOf<SmartPlaylist?>(null) }
     val etat by Moteur.etat.collectAsState()
-    val recentsLus = donnees(emptyList<TrackInfo>(), Domaines.HISTORIQUE) { recentlyPlayed(20u) }
-    val ajoutsLus = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX) { recentAlbums(20u) }
-    val stats = donnees<LibraryStats?>(null, Domaines.MORCEAUX) { stats() }
+    val recentsLus = donnees("recents", emptyList<TrackInfo>(), Domaines.HISTORIQUE) { recentlyPlayed(20u) }
+    val ajoutsLus = donnees("ajouts", emptyList<AlbumInfo>(), Domaines.MORCEAUX) { recentAlbums(20u) }
+    val stats = donnees<LibraryStats?>("bilan", null, Domaines.MORCEAUX) { stats() }
 
     // Tout d'un coup : l'accueil retrouve sa position au retour.
     if (recentsLus == null || ajoutsLus == null) {
@@ -352,7 +355,7 @@ private fun OngletTitres() {
     var tri by rememberSaveable { mutableStateOf(TrackSort.TITRE) }
     // Le tri par écoutes dépend aussi de l'historique.
     val domaines = if (tri == TrackSort.ECOUTES) Domaines.HISTORIQUE else Domaines.MORCEAUX
-    val morceaux = donnees(emptyList<TrackInfo>(), domaines, tri) { tracks(tri) } ?: return Chargement()
+    val morceaux = donnees("titres", emptyList<TrackInfo>(), domaines, tri) { tracks(tri) } ?: return Chargement()
     if (morceaux.isEmpty()) {
         BibliothequeVide(Icons.Rounded.LibraryMusic, tr(R.string.no_tracks), tr(R.string.no_tracks_text))
         return
@@ -385,7 +388,7 @@ private fun OngletTitres() {
 @Composable
 private fun OngletArtistes() {
     val nav = LocalNav.current
-    val artistes = donnees(emptyList<ArtistInfo>(), Domaines.MORCEAUX) { artists() } ?: return Chargement()
+    val artistes = donnees("artistes", emptyList<ArtistInfo>(), Domaines.MORCEAUX) { artists() } ?: return Chargement()
     val etat = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptique = LocalHapticFeedback.current
@@ -457,7 +460,7 @@ private val TRIS_ALBUMS get() = listOf(
 @Composable
 private fun OngletAlbums() {
     var tri by rememberSaveable { mutableStateOf(AlbumSort.ARTISTE) }
-    val albums = donnees(emptyList<AlbumInfo>(), Domaines.MORCEAUX, tri) { albums(tri) } ?: return Chargement()
+    val albums = donnees("albums", emptyList<AlbumInfo>(), Domaines.MORCEAUX, tri) { albums(tri) } ?: return Chargement()
     if (albums.isEmpty()) {
         BibliothequeVide(Icons.Rounded.Album, tr(R.string.no_albums), tr(R.string.no_albums_text))
         return
@@ -485,7 +488,7 @@ private fun OngletAlbums() {
 @Composable
 private fun OngletGenres() {
     val nav = LocalNav.current
-    val genres = donnees(emptyList<GenreInfo>(), Domaines.MORCEAUX) { genres() } ?: return Chargement()
+    val genres = donnees("genres", emptyList<GenreInfo>(), Domaines.MORCEAUX) { genres() } ?: return Chargement()
     val haptique = LocalHapticFeedback.current
     var menu by remember { mutableStateOf<GenreInfo?>(null) }
     if (genres.isEmpty()) {
@@ -515,12 +518,21 @@ private fun OngletGenres() {
                         Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .padding(10.dp),
+                            // Voile sombre : le texte reste lisible sur une pochette claire.
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.4f to Color.Black.copy(alpha = 0.6f),
+                                    1f to Color.Black.copy(alpha = 0.85f),
+                                ),
+                            )
+                            .padding(start = 10.dp, end = 10.dp, top = 28.dp, bottom = 10.dp),
                     ) {
-                        Text(g.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(g.name, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             trn(R.plurals.n_tracks, g.trackCount.toInt()),
                             style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
                         )
                     }
                 }
@@ -536,7 +548,7 @@ private fun OngletGenres() {
 
 @Composable
 private fun OngletFavoris() {
-    val favoris = donnees(emptyList<TrackInfo>(), Domaines.FAVORIS) { favorites() } ?: return Chargement()
+    val favoris = donnees("favoris", emptyList<TrackInfo>(), Domaines.FAVORIS) { favorites() } ?: return Chargement()
     if (favoris.isEmpty()) {
         EtatVide(
             Icons.Rounded.Favorite,

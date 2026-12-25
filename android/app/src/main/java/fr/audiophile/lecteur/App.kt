@@ -1,6 +1,7 @@
 package fr.audiophile.lecteur
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -9,6 +10,8 @@ import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import fr.audiophile.lecteur.core.setCoreLanguage
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.ui.CacheDonnees
+import fr.audiophile.lecteur.ui.components.CachePochettes
 import java.util.Locale
 
 /**
@@ -77,7 +80,24 @@ class App : Application() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // Langue du système modifiée pendant que l'application tourne.
+        val avant = Langue.locale
         Langue.wrap(createConfigurationContext(newConfig))
         Langue.appliquerAuCoeur()
+        // « Artiste inconnu », « Stéréo »… y figurent dans l'ancienne langue.
+        if (Langue.locale != avant) CacheDonnees.vider()
+    }
+
+    /**
+     * Android manque de mémoire, ou l'application n'est plus visible : les
+     * images et les listes, relues en un instant, sont rendues. Moins
+     * l'application en garde, moins le système risque de la fermer pendant
+     * que la musique joue.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            CachePochettes.alleger()
+            CacheDonnees.vider()
+        }
     }
 }

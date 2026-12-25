@@ -44,10 +44,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -71,6 +71,7 @@ import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.engine.elementFile
 import fr.audiophile.lecteur.ui.PleinEcranFenetre
 import fr.audiophile.lecteur.ui.components.ActionMenu
+import fr.audiophile.lecteur.ui.components.EffetVisible
 import fr.audiophile.lecteur.ui.components.EtatReorganisation
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.MaintienGeste
@@ -114,9 +115,10 @@ fun FeuilleFile(onFermer: () -> Unit) {
     }
     var menu by remember { mutableStateOf<QueueItem?>(null) }
     // Assez souvent pour une durée affichée en minutes.
-    val position by produceState(Moteur.positionMs(), etat?.currentUid) {
+    var position by remember { mutableLongStateOf(Moteur.positionMs()) }
+    EffetVisible(etat?.currentUid) {
         while (true) {
-            value = Moteur.positionMs()
+            position = Moteur.positionMs()
             delay(5_000)
         }
     }
@@ -238,7 +240,7 @@ private fun LigneFile(
                 Box(
                     Modifier
                         .size(44.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), MaterialTheme.shapes.small),
+                        .background(Color.Black.copy(alpha = 0.65f), MaterialTheme.shapes.small),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.GraphicEq, tr(R.string.now_playing_short), tint = MaterialTheme.colorScheme.primary) }
             }
@@ -349,9 +351,10 @@ private fun positionPrecise(ms: Long): String {
 /** Mesures en direct de la sortie, rafraîchies deux fois par seconde. */
 @Composable
 private fun MesuresDirect() {
-    val d by produceState<OutputDiagnostics?>(null) {
+    var d by remember { mutableStateOf<OutputDiagnostics?>(null) }
+    EffetVisible {
         while (true) {
-            value = Moteur.lire<OutputDiagnostics?>(null) { outputDiagnostics() }
+            d = Moteur.lire<OutputDiagnostics?>(null) { outputDiagnostics() }
             delay(500)
         }
     }

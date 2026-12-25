@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 CREATE VIEW IF NOT EXISTS present_tracks AS SELECT * FROM tracks WHERE absent = 0;
 CREATE INDEX IF NOT EXISTS idx_tracks_album_key ON tracks(album_key);
+CREATE INDEX IF NOT EXISTS idx_tracks_art_key ON tracks(art_key);
 CREATE INDEX IF NOT EXISTS idx_tracks_album_artist ON tracks(album_artist);
 CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
 CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre);

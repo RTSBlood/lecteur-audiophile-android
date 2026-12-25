@@ -46,7 +46,6 @@
     <string name="burn_in_strong_desc">Para una pantalla encendida durante horas (soporte, noche): el contenido deriva lenta y constantemente, hasta 16 dp del centro, sin imágenes adicionales; los controles desaparecen tras 10 s sin tocar (un toque los recupera); los grises son más oscuros.</string>
     <string name="byte_units">B,KB,MB,GB,TB</string>
     <string name="canal_lecture">Reproduciendo</string>
-    <string name="canal_lecture_description">Controles de reproducción y canción actual</string>
     <string name="cancel">Cancelar</string>
     <string name="cannot_open_file">No se puede abrir este archivo: %1$s</string>
     <string name="cannot_read_playlist">No se puede leer esta lista.</string>
@@ -134,6 +133,9 @@
     <string name="hardware_is">Hardware: %1$s</string>
     <string name="hardware_bluetooth_is">Entregado al Bluetooth: %1$s</string>
     <string name="bluetooth_codec_note">El códec Bluetooth (LDAC, aptX, AAC…) vuelve a codificar después esta señal a su propia frecuencia (96 kHz con LDAC 96 kHz, por ejemplo); Android no la comunica a las aplicaciones.</string>
+    <string name="hidden_folder_include">Leerla</string>
+    <string name="hidden_folder_text">%1$s contiene un archivo .nomedia, que pide a las aplicaciones que la ignoren. ¿Leer su música de todos modos?</string>
+    <string name="hidden_folder_title">Carpeta oculta</string>
     <string name="hide_lyrics">Ocultar la letra</string>
     <string name="hires_desc">Cada canción se envía a su frecuencia y resolución originales. La aplicación solo remuestrea si la salida rechaza esa frecuencia; el inspector de la ruta de la señal indica dónde se produce una posible conversión.</string>
     <string name="hw_dolby">Decodificación Dolby por hardware</string>
@@ -162,7 +164,7 @@
     <string name="library_empty">Su biblioteca está vacía</string>
     <string name="library_empty_text">Añada carpetas de música en los ajustes y luego inicie el análisis.</string>
     <string name="library_scanning">Análisis en curso…</string>
-    <string name="library_scanning_text">Sus canciones aparecerán cuando termine el análisis.</string>
+    <string name="library_scanning_text">Sus canciones aparecen aquí a medida que se encuentran.</string>
     <string name="limit_fps">Limitar la frecuencia de imagen</string>
     <string name="limiter">Limitador anti-saturación</string>
     <string name="limiter_desc">Solo actúa si el ecualizador o la ganancia superan 0 dBFS</string>
@@ -204,7 +206,7 @@
     <string name="no_limit">Sin límite (frecuencia nativa)</string>
     <string name="no_lyrics">Sin letra</string>
     <string name="no_lyrics_text">Coloque un archivo .lrc con el mismo nombre que la canción, o integre la letra en sus etiquetas.</string>
-    <string name="no_playlists">Ninguna lista. Cree una o importe un archivo .m3u / .m3u8.</string>
+    <string name="no_playlists">Ninguna lista. Cree una o importe un archivo .m3u.</string>
     <string name="no_processing">Sin procesamiento: las muestras no se modifican</string>
     <string name="no_results">Ningún resultado</string>
     <string name="no_results_text">Pruebe con otras palabras clave.</string>
@@ -254,6 +256,8 @@
     <string name="playlist_exported">«%1$s» exportada</string>
     <string name="position_in_track">Posición en la canción</string>
     <string name="position_of">%1$s de %2$s</string>
+    <string name="power_saving">Ahorrar batería con la pantalla apagada</string>
+    <string name="power_saving_desc">Búfer grande y mezclador de bajo consumo de Android, a partir de la canción siguiente. Los cambios de volumen y las notificaciones se oyen entonces con medio segundo de retraso. Sin efecto en bit-perfect, en modo exclusivo o con audio espacial.</string>
     <string name="preamp">Preamplificación</string>
     <string name="prev_track">Canción anterior</string>
     <string name="q_bitperfect_desc">Las muestras de la fuente llegan sin cambios al convertidor: sin procesamiento, sin remuestreo, salida directa.</string>
@@ -297,6 +301,8 @@
     <string name="scan_last">Último análisis: %1$s añadidas, %2$s actualizadas, %3$s retiradas (%4$s en total)</string>
     <string name="scan_my_music">Analizar mi música</string>
     <string name="scan_new">Buscar canciones nuevas</string>
+    <string name="scan_on_start">Buscar novedades al abrir</string>
+    <string name="scan_on_start_desc">Al abrir la aplicación, sin mensaje si nada ha cambiado</string>
     <string name="scan_running">Análisis en curso: %1$s / %2$s</string>
     <string name="scan_stop">Detener el análisis</string>
     <string name="search">Buscar</string>

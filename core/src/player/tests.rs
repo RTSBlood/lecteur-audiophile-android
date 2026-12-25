@@ -1,9 +1,8 @@
 //! Essais du moteur complet : file, enchaînements, écoutes, sortie.
 //!
-//! Ils s'exécutent sur l'hôte, dans la crate jetable décrite au README
-//! (section « Building ») : vrai moteur, vrai pipeline, vrai rendu et sortie
-//! nulle cadencée en temps réel ; seuls FFmpeg et les décodeurs y sont
-//! remplacés par des doublures. Le « chemin » d'un morceau y décrit le
+//! Ils s'exécutent sur l'ordinateur, par la crate `essais` : vrai moteur, vrai
+//! pipeline, vrai rendu et sortie nulle cadencée en temps réel ; seuls FFmpeg
+//! et les décodeurs y sont remplacés par des doublures. Le « chemin » d'un morceau y décrit le
 //! fichier simulé, par des champs séparés par « ; » :
 //! `dur` (secondes, 5 par défaut), `rate` (44100), `bits` (16), `dsd=1`,
 //! `dopseul=1` (DSD sans décodage PCM possible), `absent=1` (fichier
@@ -735,4 +734,183 @@ fn trente_deux_bits_annonces_sans_exces() {
     // Une source flottante, elle, est transmise telle quelle.
     b.wait_position(2, 0.2);
     assert_eq!(b.signal().quality, SignalQuality::BitPerfect);
+}
+
+// ---------------------------------------------------------------- réveils du moteur, mode économe
+
+impl Bench {
+    fn ticks(&self) -> u64 {
+        self.p.shared.ticks.load(Ordering::Relaxed)
+    }
+
+    /// Réveils par seconde pendant `seconds`.
+    fn rate(&self, seconds: f64) -> f64 {
+        let before = self.ticks();
+        pause(seconds);
+        (self.ticks() - before) as f64 / seconds
+    }
+
+    fn mode(&self) -> String {
+        self.signal().output_mode
+    }
+}
+
+fn saving() -> Bench {
+    Bench::with(AudioSettings { power_saving: true, ..Default::default() }, false)
+}
+
+fn economical() -> String {
+    crate::i18n::t("om_power_saving").to_string()
+}
+
+#[test]
+fn moteur_au_repos_entre_deux_echeances() {
+    let b = Bench::new();
+    b.play(&["dur=60", "dur=60"]);
+    b.wait_position(1, 0.5);
+    // Cent fois par seconde auparavant.
+    let playing = b.rate(1.5);
+    assert!(playing <= 8.0, "en lecture : {playing} réveils par seconde");
+    b.send(Command::Screen(false));
+    let dark = b.rate(2.0);
+    assert!(dark <= 2.5, "écran éteint : {dark} réveils par seconde");
+    // Une commande est traitée tout de suite malgré l'attente.
+    let t = Instant::now();
+    b.send(Command::Pause);
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+    let paused = b.rate(1.5);
+    assert!(paused <= 2.0, "en pause : {paused} réveils par seconde");
+}
+
+#[test]
+fn pause_dans_les_dernieres_secondes_au_repos() {
+    let b = Bench::new();
+    b.play(&["dur=2"]);
+    b.wait_position(1, 0.8);
+    b.send(Command::Pause);
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    let paused = b.rate(1.5);
+    assert!(paused <= 2.0, "{paused} réveils par seconde");
+    b.send(Command::Play);
+    b.wait_end();
+}
+
+#[test]
+fn changement_de_morceau_annonce_a_temps_ecran_eteint() {
+    let b = Bench::new();
+    b.send(Command::Screen(false));
+    b.play(&["dur=3", "dur=3"]);
+    b.wait("second morceau", |b| b.announced().len() == 2);
+    // Annoncé au moment où on l'entend, pas à la prochaine ronde.
+    let p = b.position();
+    assert!(p < 0.1, "annoncé avec {p} s de retard");
+    b.wait_end();
+}
+
+#[test]
+fn coupure_de_la_sortie_vue_aussitot() {
+    let b = Bench::new();
+    b.send(Command::Screen(false));
+    b.play(&["dur=30"]);
+    b.wait_position(1, 0.5);
+    let ao = b.p.shared.ao.read().clone().unwrap();
+    let t = Instant::now();
+    ao.disconnect();
+    b.wait("reconnexion", |_| !ao.disconnected.load(Ordering::Acquire));
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+}
+
+#[test]
+fn minuterie_exacte_malgre_les_attentes() {
+    let b = Bench::new();
+    b.play(&["dur=30"]);
+    b.wait_position(1, 0.3);
+    b.send(Command::SleepTimer { minutes: 0, end_of_track: false });
+    b.wait("arrêt", |b| b.status() == PlaybackStatus::Pause);
+}
+
+#[test]
+fn mode_econome_entre_deux_morceaux() {
+    let b = saving();
+    b.play(&["dur=4", "dur=4", "dur=4"]);
+    b.wait_position(1, 0.3);
+    assert_ne!(b.mode(), economical());
+    // Écran éteint : le morceau en cours n'est pas coupé.
+    b.send(Command::Screen(false));
+    pause(0.5);
+    assert_ne!(b.mode(), economical());
+    b.wait_position(2, 0.2);
+    assert_eq!(b.mode(), economical());
+    // Pause et reprise sans perdre ni répéter de musique.
+    b.send(Command::Pause);
+    b.wait("pause", |b| b.status() == PlaybackStatus::Pause);
+    let at = b.position();
+    pause(0.3);
+    b.send(Command::Play);
+    b.wait_position(2, at + 0.3);
+    assert_eq!(b.mode(), economical());
+    // Écran rallumé : retour au mode réactif au morceau suivant.
+    b.send(Command::Screen(true));
+    b.wait_position(3, 0.2);
+    assert_ne!(b.mode(), economical());
+    b.wait_end();
+    assert_eq!(b.announced(), vec![1, 2, 3]);
+}
+
+#[test]
+fn mode_econome_jamais_au_milieu_d_un_album() {
+    let b = saving();
+    let track = |n: u32| {
+        Arc::new(PlayItem {
+            album_key: "a".into(),
+            track_no: n,
+            ..(*item(n as i64, "dur=3")).clone()
+        })
+    };
+    b.send(Command::Load { items: vec![track(1), track(2)], start: 0, position: 0.0, shuffle: false, play: true });
+    b.wait_position(1, 0.3);
+    let ao = b.p.shared.ao.read().clone().unwrap();
+    b.send(Command::Screen(false));
+    b.wait_position(2, 0.2);
+    // Même sortie, donc aucun blanc.
+    assert!(Arc::ptr_eq(&ao, b.p.shared.ao.read().as_ref().unwrap()));
+    assert_ne!(b.mode(), economical());
+}
+
+#[test]
+fn reglage_du_son_ecran_rallume_quitte_le_mode_econome() {
+    let b = saving();
+    b.send(Command::Screen(false));
+    b.play(&["dur=30"]);
+    b.wait_position(1, 0.5);
+    assert_eq!(b.mode(), economical());
+    b.send(Command::Screen(true));
+    pause(0.2);
+    assert_eq!(b.mode(), economical());
+    let at = b.position();
+    b.send(Command::Settings(AudioSettings { power_saving: true, eq_enabled: true, ..Default::default() }));
+    b.wait("mode réactif", |b| b.mode() != economical());
+    assert!((b.position() - at).abs() < 0.8);
+}
+
+#[test]
+fn mode_econome_seulement_si_demande_et_possible() {
+    let b = Bench::new();
+    b.send(Command::Screen(false));
+    b.play(&["dur=10"]);
+    b.wait_position(1, 0.3);
+    assert_ne!(b.mode(), economical());
+    // Son spatialisé par Android : un grand retard gênerait le suivi de la tête.
+    let c = saving();
+    c.send(Command::Caps(DeviceCaps {
+        spatializer_available: true,
+        spatializer_enabled: true,
+        spatializer_stereo: true,
+        ..caps(false)
+    }));
+    c.send(Command::Screen(false));
+    c.play(&["dur=10"]);
+    c.wait_position(1, 0.3);
+    assert_ne!(c.mode(), economical());
 }

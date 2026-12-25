@@ -25,11 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -53,6 +51,7 @@ import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.Chargement
 import fr.audiophile.lecteur.ui.components.EtatVide
+import fr.audiophile.lecteur.ui.components.horlogeLecture
 
 private val CURSEUR_VIDE = LyricCursor(line = -1, word = -1, wordProgress = 0f, lineProgress = 0f)
 
@@ -61,12 +60,12 @@ private val CURSEUR_VIDE = LyricCursor(line = -1, word = -1, wordProgress = 0f, 
  * et floutées, surlignage progressif mot à mot (LRC enrichi), toucher une
  * ligne pour s'y rendre, défilement manuel avec bouton de resynchronisation.
  *
- * Le curseur est calculé à partir de `position`, la même horloge que la barre
- * de progression : paroles et barre ne peuvent pas se désynchroniser. Seule la
- * ligne active est recomposée à chaque image.
+ * Le curseur suit la même horloge que la barre de progression : paroles et barre
+ * ne peuvent pas se désynchroniser. Il n'est relu à chaque image que pendant une
+ * ligne surlignée mot à mot, sinon au début de la ligne suivante.
  */
 @Composable
-fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Modifier = Modifier) {
+fun VueParoles(t: TrackInfo, couleur: Color, modifier: Modifier = Modifier) {
     // Un état par morceau : « Aucune parole » seulement une fois la réponse lue.
     val donnees = remember(t.id, t.path, t.artKey) { mutableStateOf<LyricsData?>(null) }
     val lues = remember(t.id, t.path, t.artKey) { mutableStateOf(false) }
@@ -101,6 +100,16 @@ fun VueParoles(t: TrackInfo, couleur: Color, position: State<Long>, modifier: Mo
         return
     }
 
+    val debuts = remember(d) { d.lines.map { it.startMs } }
+    val position = horlogeLecture(d) { p ->
+        val suivante = debuts.binarySearch(p).let { if (it >= 0) it + 1 else -it - 1 }
+        val active = d.lines.getOrNull(suivante - 1)
+        when {
+            active != null && active.words.isNotEmpty() && p < active.endMs -> null
+            suivante < debuts.size -> debuts[suivante] - p
+            else -> Long.MAX_VALUE
+        }
+    }
     val curseur = remember(d) { mutableStateOf(CURSEUR_VIDE) }
     LaunchedEffect(d) {
         snapshotFlow { position.value }.collect { p ->

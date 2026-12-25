@@ -10,12 +10,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::params;
 use walkdir::WalkDir;
 
 use super::artwork::is_image_path;
+use super::compilations;
 use super::db::{merge_tracks, Db};
 use super::metadata::{scan_cue, scan_file, scan_split, ScanContext, ScannedTrack};
 use super::models::ScanSummary;
@@ -106,6 +107,21 @@ impl Job {
     }
 }
 
+/// Ce qu'il faut analyser, et comment en suivre le déroulement.
+pub struct Request<'a> {
+    pub roots: &'a [String],
+    /// Dossiers choisis à lire malgré leur fichier `.nomedia`.
+    pub unhidden: &'a [String],
+    /// Relire tous les fichiers.
+    pub full: bool,
+    pub cancel: &'a AtomicBool,
+    /// Fichiers lus, total, nom du dernier.
+    pub progress: &'a (dyn Fn(u32, u32, &str) + Sync),
+    /// Des morceaux viennent d'être enregistrés : ils peuvent être affichés
+    /// sans attendre la fin.
+    pub saved: &'a dyn Fn(),
+}
+
 /// Conséquences d'une analyse hors de la base, même si elle échoue.
 #[derive(Default)]
 pub struct Changes {
@@ -127,20 +143,28 @@ struct Found {
     /// Dossiers illisibles, et dossiers racines sans aucun fichier audio :
     /// rien ne prouve que les morceaux connus y ont été supprimés.
     doubtful: Vec<PathBuf>,
+    /// Dossiers racines écartés à cause de leur fichier `.nomedia`.
+    hidden: Vec<String>,
 }
 
-fn collect(roots: &[String], cancel: &AtomicBool) -> Found {
+fn collect(req: &Request) -> Found {
+    let (roots, cancel) = (req.roots, req.cancel);
     let mut found = Found::default();
     // Un dossier choisi peut en contenir un autre : chaque fichier une fois.
     let mut known: HashSet<PathBuf> = HashSet::new();
     for root in roots {
         let mut audio_files = 0usize;
+        let unhidden = req.unhidden.contains(root);
+        if !unhidden && Path::new(root).join(".nomedia").exists() {
+            found.hidden.push(root.clone());
+        }
         let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
             if e.depth() > 0 && name.starts_with('.') {
                 return false;
             }
-            if e.file_type().is_dir() && e.path().join(".nomedia").exists() {
+            let chosen = unhidden && e.depth() == 0;
+            if !chosen && e.file_type().is_dir() && e.path().join(".nomedia").exists() {
                 return false;
             }
             true
@@ -411,17 +435,16 @@ fn adopt_copies(conn: &rusqlite::Connection) -> Result<Vec<(i64, i64)>> {
     Ok(pairs)
 }
 
-/// Lance l'analyse. `full` force la relecture de tous les fichiers.
-pub fn scan(
-    db: &Db,
-    roots: &[String],
-    full: bool,
-    cancel: &AtomicBool,
-    progress: &(dyn Fn(u32, u32, &str) + Sync),
-    changes: &mut Changes,
-) -> Result<ScanSummary> {
+/// Morceaux enregistrés ensemble, au plus : une base occupée moins souvent.
+const BATCH: usize = 200;
+/// Attente maximale avant d'enregistrer un lot incomplet (carte SD lente).
+const BATCH_DELAY: Duration = Duration::from_millis(1500);
+
+/// Lance l'analyse.
+pub fn scan(db: &Db, req: &Request, changes: &mut Changes) -> Result<ScanSummary> {
+    let Request { roots, full, cancel, progress, saved, .. } = *req;
     let started = Instant::now();
-    let found = collect(roots, cancel);
+    let found = collect(req);
     changes.images = found.image_stamps();
 
     // Feuilles CUE : fichier audio → feuille.
@@ -598,7 +621,8 @@ pub fn scan(
         // Possédé ici : si l'écriture échoue (stockage plein), il est libéré
         // en sortant et les lecteurs, au lieu d'attendre une place, s'arrêtent.
         let rx = rx;
-        let mut batch: Batch = Vec::with_capacity(200);
+        let mut batch: Batch = Vec::with_capacity(BATCH);
+        let mut written = Instant::now();
         let mut created: HashSet<Key> = HashSet::new();
         for v in rx.iter() {
             for t in v {
@@ -623,9 +647,11 @@ pub fn scan(
                 changes.art_keys.insert(t.art_key.clone());
                 batch.push((t, relink));
             }
-            if batch.len() >= 200 {
+            if batch.len() >= BATCH || (!batch.is_empty() && written.elapsed() >= BATCH_DELAY) {
                 write_batch(db, &batch, now)?;
                 batch.clear();
+                written = Instant::now();
+                saved();
             }
         }
         write_batch(db, &batch, now)?;
@@ -652,6 +678,7 @@ pub fn scan(
             merge_tracks(&tx, *from, *to)?;
         }
         let adopted = adopt_copies(&tx)?;
+        changes.art_keys.extend(compilations::regroup(&tx)?);
         tx.commit()?;
         changes.moved = merges.into_iter().chain(adopted).collect();
     }
@@ -669,6 +696,9 @@ pub fn scan(
         total: total_rows as u32,
         errors: errors.load(Ordering::Relaxed) as u32,
         duration_ms: started.elapsed().as_millis() as i64,
-        unavailable: unavailable.into_iter().collect(),
+        // Un dossier masqué n'est pas illisible : il a son propre message.
+        unavailable: unavailable.into_iter().filter(|d| !found.hidden.contains(d)).collect(),
+        hidden: found.hidden,
+        quiet: false,
     })
 }

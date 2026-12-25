@@ -176,6 +176,10 @@ pub enum Command {
     /// Morceaux dont le fichier a changé de place : ancien identifiant →
     /// fiche à jour.
     UpdateItems(HashMap<i64, Arc<PlayItem>>),
+    /// Écran allumé ou éteint.
+    Screen(bool),
+    /// Rien à faire, sinon regarder tout de suite l'état de la sortie.
+    Wake,
     Shutdown,
 }
 
@@ -221,6 +225,9 @@ pub struct PlayerShared {
     pub state: RwLock<SharedState>,
     pub ao: RwLock<Option<Arc<AoShared>>>,
     pub timeline: Mutex<VecDeque<Segment>>,
+    /// Réveils du moteur depuis le démarrage.
+    #[cfg(test)]
+    pub ticks: std::sync::atomic::AtomicU64,
 }
 
 impl PlayerShared {
@@ -245,6 +252,8 @@ impl PlayerShared {
             }),
             ao: RwLock::new(None),
             timeline: Mutex::new(VecDeque::new()),
+            #[cfg(test)]
+            ticks: Default::default(),
         }
     }
 
@@ -371,10 +380,11 @@ impl Player {
         let (tx, rx) = unbounded();
         let shared = Arc::new(PlayerShared::new());
         let sh = shared.clone();
+        let wake = tx.clone();
         let thread = std::thread::Builder::new()
             .name("lecteur-moteur".into())
             .spawn(move || {
-                let mut engine = engine::Engine::new(rx, sh, emit, platform, settings, caps);
+                let mut engine = engine::Engine::new(rx, wake, sh, emit, platform, settings, caps);
                 engine.run();
             })
             .map_err(CoreError::Io)?;

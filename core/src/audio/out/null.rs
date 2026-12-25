@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::{AoDriver, AoShared, CallbackState, OutputInfo};
+use super::{AoDriver, AoShared, CallbackState, OpenMode, OutputInfo};
 use crate::audio::format::OutputConfig;
 use crate::error::{CoreError, Result};
 use crate::util::monotonic_ns;
 
 pub struct NullDriver {
     config: Option<OutputConfig>,
+    mode: OpenMode,
     shared: Option<Arc<AoShared>>,
     running: Arc<AtomicBool>,
     thread: Option<JoinHandle<(CallbackState, i64)>>,
@@ -26,6 +27,7 @@ impl NullDriver {
     pub fn new() -> Self {
         NullDriver {
             config: None,
+            mode: OpenMode::Shared,
             shared: None,
             running: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -56,8 +58,9 @@ impl AoDriver for NullDriver {
         crate::i18n::t("null_output")
     }
 
-    fn open(&mut self, request: &OutputConfig, _exclusive: bool) -> Result<OutputConfig> {
+    fn open(&mut self, request: &OutputConfig, mode: OpenMode) -> Result<OutputConfig> {
         self.close();
+        self.mode = mode;
         self.config = Some(request.clone());
         self.written = 0;
         Ok(request.clone())
@@ -69,6 +72,7 @@ impl AoDriver for NullDriver {
             api: crate::i18n::t("null_output").into(),
             exclusive: true,
             low_latency: false,
+            power_saving: self.mode == OpenMode::PowerSaving,
             hw_rate: rate,
             hw_format: self.config.as_ref().map(|c| c.format),
             hw_channels: self.config.as_ref().map(|c| c.channels() as u32).unwrap_or(0),

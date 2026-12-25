@@ -161,6 +161,11 @@ pub struct ScanSummary {
     /// Dossiers illisibles, ou vides alors que la bibliothèque y connaît des
     /// morceaux : ceux-ci ont été conservés tels quels.
     pub unavailable: Vec<String>,
+    /// Dossiers choisis contenant un fichier `.nomedia` (« ne pas montrer aux
+    /// applications ») : ils sont ignorés, sauf accord de l'utilisateur.
+    pub hidden: Vec<String>,
+    /// Vérification au lancement, que l'utilisateur n'a pas demandée.
+    pub quiet: bool,
 }
 
 impl ScanSummary {

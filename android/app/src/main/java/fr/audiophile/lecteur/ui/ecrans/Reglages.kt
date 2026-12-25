@@ -202,6 +202,7 @@ fun EcranReglages() {
     var dossierParoles by remember { mutableStateOf<String?>(null) }
     var cache by remember { mutableStateOf(0L) }
     var aRetirer by remember { mutableStateOf<String?>(null) }
+    var verifier by remember { mutableStateOf(true) }
     val analyse by Moteur.analyse.collectAsState()
     val affichage by Moteur.affichage.collectAsState()
     val caps by produceState<DeviceCaps?>(null) { value = withContext(Dispatchers.IO) { Capacites.interroger(ctx) } }
@@ -210,6 +211,7 @@ fun EcranReglages() {
         s = Moteur.lire<AudioSettings?>(null) { audioSettings() }
         dossiers = Moteur.lire(emptyList()) { libraryFolders() }
         dossierParoles = Moteur.lire<String?>(null) { lyricsFolder() }
+        verifier = Moteur.lire<String?>(null) { getSetting(Moteur.REGLAGE_VERIFIER) } != "0"
         cache = Moteur.lire(0L) { artworkCacheBytes().toLong() }
     }
 
@@ -288,6 +290,10 @@ fun EcranReglages() {
                 if (a is EtatAnalyse.EnCours) {
                     LigneLien(tr(R.string.scan_stop), null) { Moteur.lancer { cancelScan() } }
                 }
+                LigneInterrupteur(tr(R.string.scan_on_start), tr(R.string.scan_on_start_desc), verifier) { v ->
+                    verifier = v
+                    Moteur.modifier { putSetting(Moteur.REGLAGE_VERIFIER, if (v) "1" else "0") }
+                }
                 if (!accesCompletAccorde()) {
                     LigneLien(
                         tr(R.string.all_files_access),
@@ -335,6 +341,9 @@ fun EcranReglages() {
                 }
                 LigneInterrupteur(tr(R.string.fade_on_pause), tr(R.string.fade_on_pause_desc), r.fadeOnPause) { v ->
                     maj { it.copy(fadeOnPause = v) }
+                }
+                LigneInterrupteur(tr(R.string.power_saving), tr(R.string.power_saving_desc), r.powerSaving) { v ->
+                    maj { it.copy(powerSaving = v) }
                 }
                 LigneCurseur(
                     tr(R.string.latency_comp),

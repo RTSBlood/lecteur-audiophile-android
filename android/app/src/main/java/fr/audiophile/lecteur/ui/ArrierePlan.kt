@@ -12,6 +12,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -189,6 +191,7 @@ fun CarteArrierePlan() {
 }
 
 /** Section des réglages « Lecture en arrière-plan ». */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SectionArrierePlan() {
     val ctx = LocalContext.current
@@ -219,7 +222,8 @@ fun SectionArrierePlan() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Le second bouton passe à la ligne entier s'il ne tient pas à côté.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { ArrierePlan.ouvrirEconomiseurXiaomi(ctx) }) { Text(tr(R.string.battery_saver)) }
                 OutlinedButton(onClick = { ArrierePlan.ouvrirDemarrageAuto(ctx) }) { Text(tr(R.string.autostart)) }
             }

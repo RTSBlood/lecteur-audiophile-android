@@ -2,7 +2,9 @@
 //! FTS5, listes de lecture (M3U/M3U8), historique et pochettes.
 
 pub mod artwork;
+mod compilations;
 pub mod db;
+mod genres;
 pub mod labels;
 mod m3u;
 pub mod metadata;
@@ -14,7 +16,6 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use rusqlite::{params, params_from_iter, Row};
@@ -144,6 +145,19 @@ fn fts_query(q: &str) -> Option<String> {
     (!tokens.is_empty()).then(|| tokens.join(" "))
 }
 
+/// Réglage : dossiers choisis à lire malgré leur `.nomedia`, un par ligne.
+const UNHIDDEN: &str = "scan.unhidden";
+
+/// Ce qui résulte d'une analyse.
+pub struct ScanOutcome {
+    pub summary: Result<ScanSummary>,
+    /// Morceaux dont le fichier a changé de place (ancien identifiant,
+    /// identifiant actuel), pour la file en cours.
+    pub moved: Vec<(i64, i64)>,
+    /// Quelque chose est à recharger à l'écran.
+    pub changed: bool,
+}
+
 pub struct Library {
     pub db: Db,
     pub art: ArtworkCache,
@@ -157,22 +171,35 @@ impl Library {
     }
 
     /// Analyse les dossiers puis oublie les pochettes qui ont pu changer.
-    /// Renvoie aussi les morceaux dont le fichier a changé de place (ancien
-    /// identifiant, identifiant actuel), pour la file en cours.
-    pub fn scan(
-        &self,
-        roots: &[String],
-        full: bool,
-        cancel: &AtomicBool,
-        progress: &(dyn Fn(u32, u32, &str) + Sync),
-    ) -> (Result<ScanSummary>, Vec<(i64, i64)>) {
+    /// `quiet` : vérification au lancement, qui ne remet rien en cause si rien
+    /// n'a changé.
+    pub fn scan(&self, req: &scanner::Request, quiet: bool) -> ScanOutcome {
         let mut changes = scanner::Changes::default();
-        let summary = scanner::scan(&self.db, roots, full, cancel, progress, &mut changes);
+        let summary = scanner::scan(&self.db, req, &mut changes).map(|s| ScanSummary { quiet, ..s });
         if let Err(e) = self.add_changed_folder_images(&mut changes) {
             log::warn!("images de dossier : {e}");
         }
-        self.art.refresh(&changes.art_keys);
-        (summary, changes.moved)
+        let touched = summary.as_ref().map(|s| s.added + s.updated + s.removed > 0).unwrap_or(true);
+        let changed = touched || !changes.art_keys.is_empty() || !changes.moved.is_empty();
+        if changed || !quiet {
+            self.art.refresh(&changes.art_keys);
+        }
+        ScanOutcome { summary, moved: changes.moved, changed }
+    }
+
+    /// Dossiers choisis à lire malgré leur fichier `.nomedia`.
+    pub fn unhidden_roots(&self) -> Result<Vec<String>> {
+        let v = self.db.kv().get(UNHIDDEN)?.unwrap_or_default();
+        Ok(v.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+    }
+
+    /// Accepte de lire le dossier `root` malgré son fichier `.nomedia`.
+    pub fn unhide_root(&self, root: &str) -> Result<()> {
+        let mut v = self.unhidden_roots()?;
+        if !v.iter().any(|r| r == root) {
+            v.push(root.to_string());
+        }
+        self.db.kv().set(UNHIDDEN, &v.join("\n"))
     }
 
     /// Une image de dossier plus récente que la pochette en cache : à relire,
@@ -318,13 +345,18 @@ impl Library {
              FROM {PRESENT} {filter} GROUP BY album_key"
         );
         let mut st = c.prepare_cached(&sql)?;
+        let compilations = compilations::artists(&c)?;
         let rows = st.query_map(args, |r| {
+            let key: String = r.get(0)?;
             let title: String = r.get(1)?;
             let folder: String = r.get(13)?;
             let artist_count: i64 = r.get(15)?;
             let mut artist: String = r.get(2)?;
-            if artist_count > 1 && title.is_empty() {
-                artist = crate::i18n::t("various_artists").into();
+            if artist_count > 1 && (title.is_empty() || key.starts_with(compilations::PREFIX)) {
+                artist = compilations
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| crate::i18n::t("various_artists").into());
             }
             let title = if title.is_empty() { folder_name(&folder) } else { title };
             let immersive: String = r.get(11)?;
@@ -334,7 +366,7 @@ impl Library {
             let channels = r.get::<_, i64>(12)? as u32;
             Ok((
                 AlbumInfo {
-                    key: r.get(0)?,
+                    key,
                     letter: index_letter(&title),
                     title,
                     artist,
@@ -445,35 +477,36 @@ impl Library {
         })
     }
 
+    /// Genres, chacun sous son écriture la plus courante (voir [`genres`]).
     pub fn genres(&self) -> Result<Vec<GenreInfo>> {
-        let blank = blank_names("no_genre");
         let c = self.db.read.lock();
         let mut st = c.prepare_cached(&format!(
-            "SELECT {} AS name, COUNT(*), COUNT(DISTINCT album_key), MAX(art_key) FROM {PRESENT} GROUP BY name",
-            grouped("genre", blank.len())
+            "SELECT genre, album_key, MAX(art_key), COUNT(*) FROM {PRESENT} GROUP BY genre, album_key"
         ))?;
-        let rows = st.query_map(params_from_iter(blank.iter()), |r| {
-            let g: String = r.get(0)?;
-            Ok(GenreInfo {
-                name: if g.is_empty() { crate::i18n::t("no_genre").into() } else { g },
-                track_count: r.get::<_, i64>(1)? as u32,
-                album_count: r.get::<_, i64>(2)? as u32,
-                art_key: r.get(3)?,
-            })
-        })?;
-        let mut v = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        v.sort_by_cached_key(|g| sort_key(&g.name));
-        Ok(v)
+        let mut rows = st.query([])?;
+        let mut groups = genres::Groups::default();
+        while let Some(r) = rows.next()? {
+            let (genre, album, art): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            groups.add(&genre, &album, &art, r.get(3)?);
+        }
+        Ok(groups.into_infos())
     }
 
+    /// Morceaux d'un genre, quelle que soit son écriture dans les étiquettes.
     pub fn genre_tracks(&self, name: &str) -> Result<Vec<TrackInfo>> {
-        let blank = blank_names("no_genre");
-        let names = if blank.contains(&name) { blank } else { vec![name] };
-        let args: Vec<&dyn rusqlite::ToSql> = names.iter().map(|n| n as &dyn rusqlite::ToSql).collect();
+        let wanted = genres::group_key(name);
+        let spellings: Vec<String> = {
+            let c = self.db.read.lock();
+            let mut st = c.prepare_cached(&format!("SELECT DISTINCT genre FROM {PRESENT}"))?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            all.into_iter().filter(|g| genres::group_key(g) == wanted).collect()
+        };
+        let args: Vec<&dyn rusqlite::ToSql> = spellings.iter().map(|n| n as &dyn rusqlite::ToSql).collect();
         self.tracks(
             &format!(
                 "WHERE genre IN ({}) ORDER BY sort_artist, sort_album, disc_no, track_no",
-                placeholders(names.len())
+                placeholders(spellings.len())
             ),
             &args,
         )
@@ -678,11 +711,12 @@ impl Library {
     }
 
     pub fn stats(&self) -> Result<LibraryStats> {
+        let genres = self.genres()?.len() as u32;
         let c = self.db.read.lock();
         Ok(c.query_row(
             "SELECT COUNT(*), COUNT(DISTINCT album_key),
                     COUNT(DISTINCT CASE WHEN album_artist <> '' THEN album_artist ELSE artist END),
-                    COUNT(DISTINCT genre), COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size), 0),
+                    COALESCE(SUM(duration_ms), 0), COALESCE(SUM(size), 0),
                     COALESCE(SUM(hires), 0), COALESCE(SUM(lossless), 0),
                     COALESCE(SUM(CASE WHEN immersive <> '' OR channels > 2 THEN 1 ELSE 0 END), 0)
              FROM present_tracks",
@@ -692,12 +726,12 @@ impl Library {
                     tracks: r.get::<_, i64>(0)? as u32,
                     albums: r.get::<_, i64>(1)? as u32,
                     artists: r.get::<_, i64>(2)? as u32,
-                    genres: r.get::<_, i64>(3)? as u32,
-                    total_duration_ms: r.get(4)?,
-                    total_size_bytes: r.get(5)?,
-                    hires_tracks: r.get::<_, i64>(6)? as u32,
-                    lossless_tracks: r.get::<_, i64>(7)? as u32,
-                    immersive_tracks: r.get::<_, i64>(8)? as u32,
+                    genres,
+                    total_duration_ms: r.get(3)?,
+                    total_size_bytes: r.get(4)?,
+                    hires_tracks: r.get::<_, i64>(5)? as u32,
+                    lossless_tracks: r.get::<_, i64>(6)? as u32,
+                    immersive_tracks: r.get::<_, i64>(7)? as u32,
                 })
             },
         )?)
@@ -706,6 +740,32 @@ impl Library {
     // ------------------------------------------------------------------
     // Recherche
     // ------------------------------------------------------------------
+
+    /// Morceaux à lire pour une demande de l'assistant vocal (« mets … »), et
+    /// s'il faut les mélanger. Un nom exact d'artiste, de playlist, d'album ou
+    /// de genre l'emporte ; sinon, les titres trouvés, le meilleur en premier.
+    /// Demande vide (« mets de la musique ») : toute la bibliothèque.
+    pub fn tracks_for_request(&self, query: &str) -> Result<(Vec<i64>, bool)> {
+        let ids = |v: Vec<TrackInfo>| v.into_iter().map(|t| t.id).collect::<Vec<i64>>();
+        if fts_query(query).is_none() {
+            return Ok((ids(self.all_tracks(TrackSort::Titre)?), true));
+        }
+        let wanted = fold(query.trim());
+        let found = self.search(query, 100)?;
+        if let Some(a) = found.artists.iter().find(|a| fold(&a.name) == wanted) {
+            return Ok((ids(self.artist_detail(&a.name)?.tracks), true));
+        }
+        if let Some(p) = self.playlists()?.iter().find(|p| p.track_count > 0 && fold(p.name.trim()) == wanted) {
+            return Ok((ids(self.playlist_tracks(p.id)?), false));
+        }
+        if let Some(a) = found.albums.iter().find(|a| fold(&a.title) == wanted) {
+            return Ok((ids(self.album_tracks(&a.key)?), false));
+        }
+        if let Some(g) = found.genres.iter().find(|g| genres::key(&g.name) == genres::key(query)) {
+            return Ok((ids(self.genre_tracks(&g.name)?), true));
+        }
+        Ok((ids(found.tracks), false))
+    }
 
     pub fn search(&self, query: &str, limit: u32) -> Result<SearchResults> {
         let empty = SearchResults {
@@ -738,7 +798,7 @@ impl Library {
 
         let mut album_keys = Vec::new();
         let mut artists: BTreeMap<String, (u32, String)> = BTreeMap::new();
-        let mut genres: BTreeMap<String, u32> = BTreeMap::new();
+        let mut found_genres = genres::Groups::default();
         let mut folders: BTreeMap<String, u32> = BTreeMap::new();
         for t in &all {
             if matches(&t.album) && !album_keys.contains(&t.album_key) {
@@ -754,7 +814,7 @@ impl Library {
                 e.0 += 1;
             }
             if !t.genre.is_empty() && matches(&t.genre) {
-                *genres.entry(t.genre.clone()).or_insert(0) += 1;
+                found_genres.add(&t.genre, &t.album_key, "", 1);
             }
             if matches(&folder_name(&t.folder)) {
                 *folders.entry(t.folder.clone()).or_insert(0) += 1;
@@ -781,16 +841,7 @@ impl Library {
                     art_key: art,
                 })
                 .collect(),
-            genres: genres
-                .into_iter()
-                .take(limit as usize)
-                .map(|(name, n)| GenreInfo {
-                    name,
-                    track_count: n,
-                    album_count: 0,
-                    art_key: String::new(),
-                })
-                .collect(),
+            genres: found_genres.into_infos().into_iter().take(limit as usize).collect(),
             folders: folders
                 .into_iter()
                 .take(limit as usize)

@@ -99,7 +99,7 @@ fun OngletPlaylists() {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val haptique = LocalHapticFeedback.current
-    val chargees = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
+    val chargees = donnees("playlists", emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
     val listes = chargees.orEmpty()
     val gestion = rememberGestionPlaylists()
     var creer by remember { mutableStateOf(false) }
@@ -162,7 +162,9 @@ fun OngletPlaylists() {
                 item {
                     Text(
                         tr(R.string.no_playlists),
-                        Modifier.padding(horizontal = MargeEcran),
+                        // Place laissée au bouton « Nouvelle playlist », qui le recouvrait.
+                        Modifier.padding(start = MargeEcran, end = 200.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -216,9 +218,9 @@ fun OngletPlaylists() {
 @Composable
 fun EcranPlaylist(id: Long) {
     val retour = rememberRetour()
-    val listes = donnees(emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
+    val listes = donnees("playlists", emptyList<PlaylistInfo>(), Domaines.PLAYLISTS) { playlists() }
     val info = listes?.firstOrNull { it.id == id }
-    val charges = donnees(emptyList<TrackInfo>(), Domaines.PLAYLISTS, id) { playlistTracks(id) }
+    val charges = donnees("playlist.titres", emptyList<TrackInfo>(), Domaines.PLAYLISTS, id) { playlistTracks(id) }
     val morceaux = charges.orEmpty()
     val gestion = rememberGestionPlaylists()
     var menu by remember { mutableStateOf(false) }

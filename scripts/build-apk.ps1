@@ -1,4 +1,6 @@
-# Construit l'APK installable : cœur Rust + liaisons + application Android.
+# Construit les APK installables : cœur Rust + liaisons + application Android.
+#   LecteurAudiophile.apk         téléphones 64 bits (presque tous depuis 2017)
+#   LecteurAudiophile-32bits.apk  anciens téléphones 32 bits
 #
 #   .\scripts\build-apk.ps1
 #   adb install -r .\LecteurAudiophile.apk
@@ -59,7 +61,13 @@ try {
     Pop-Location
 }
 
-$apk = Join-Path $android "app\build\outputs\apk\release\app-release.apk"
-$cible = Join-Path $racine "LecteurAudiophile.apk"
-Copy-Item $apk $cible -Force
-Write-Host "APK prêt : $cible"
+$sorties = Join-Path $android "app\build\outputs\apk\release"
+$apks = [ordered]@{
+    "app-arm64-v8a-release.apk"   = "LecteurAudiophile.apk"
+    "app-armeabi-v7a-release.apk" = "LecteurAudiophile-32bits.apk"
+}
+foreach ($nom in $apks.Keys) {
+    $cible = Join-Path $racine $apks[$nom]
+    Copy-Item (Join-Path $sorties $nom) $cible -Force
+    Write-Host ("APK prêt : {0} ({1:N1} Mo)" -f $cible, ((Get-Item $cible).Length / 1MB))
+}

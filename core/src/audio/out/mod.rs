@@ -10,7 +10,7 @@ pub mod null;
 pub mod render;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 
@@ -27,6 +27,19 @@ use render::{RenderShared, Renderer};
 /// sur la réactivité des réglages, seulement sur la robustesse.
 pub const BUFFER_SECONDS: f64 = 1.5;
 
+/// Manière d'ouvrir le périphérique.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpenMode {
+    /// Mixeur d'Android, tampon court : les réglages s'entendent aussitôt.
+    #[default]
+    Shared,
+    /// Accès direct au matériel (MMAP) si le pilote l'accepte.
+    Exclusive,
+    /// Mixeur basse consommation et grand tampon : le processeur est réveillé
+    /// deux ou trois fois par seconde au lieu de cinquante.
+    PowerSaving,
+}
+
 /// Ce que le pilote a réellement obtenu du système.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OutputInfo {
@@ -34,6 +47,8 @@ pub struct OutputInfo {
     /// Mode exclusif effectivement accordé (MMAP).
     pub exclusive: bool,
     pub low_latency: bool,
+    /// Mode économe effectivement accordé.
+    pub power_saving: bool,
     /// Fréquence du matériel (0 = inconnue, Android < 14).
     pub hw_rate: u32,
     pub hw_format: Option<OutFormat>,
@@ -60,6 +75,8 @@ pub struct AoShared {
     /// Dernier instant où du contenu a été remis au périphérique.
     pub last_content_ns: AtomicI64,
     info: Mutex<OutputInfo>,
+    /// Réveille le moteur, qui ne regarde sinon la sortie que de temps en temps.
+    waker: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl AoShared {
@@ -82,7 +99,21 @@ impl AoShared {
             playing: AtomicBool::new(false),
             last_content_ns: AtomicI64::new(0),
             info: Mutex::new(OutputInfo::default()),
+            waker: OnceLock::new(),
         })
+    }
+
+    pub fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.waker.set(Box::new(wake));
+    }
+
+    /// Flux interrompu (casque débranché, autre sortie) : le moteur le rouvre
+    /// sans attendre. Jamais appelé depuis le rappel temps réel.
+    pub fn disconnect(&self) {
+        self.disconnected.store(true, Ordering::Release);
+        if let Some(wake) = self.waker.get() {
+            wake();
+        }
     }
 
     pub fn rate(&self) -> f64 {
@@ -259,7 +290,7 @@ pub trait AoDriver: Send {
     fn name(&self) -> &'static str;
     /// Ouvre le périphérique ; renvoie la configuration effectivement obtenue
     /// (le système peut imposer une autre fréquence ou disposition).
-    fn open(&mut self, request: &OutputConfig, exclusive: bool) -> Result<OutputConfig>;
+    fn open(&mut self, request: &OutputConfig, mode: OpenMode) -> Result<OutputConfig>;
     /// Ce que le système a réellement accordé (mode, fréquence matérielle…).
     fn info(&self) -> OutputInfo;
     /// Attache l'état partagé (créé d'après la configuration obtenue) et

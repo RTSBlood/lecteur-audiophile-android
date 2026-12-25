@@ -84,6 +84,12 @@ object CachePochettes {
         }
     }
 
+    /**
+     * Rend la mémoire des images sans rien périmer : celles qui sont à l'écran
+     * restent affichées, les autres seront relues dans le cache de Rust.
+     */
+    fun alleger() = memoire.evictAll()
+
     /** Oublie tout : pochettes changées sur disque, ou cache de Rust vidé. */
     fun vider() {
         synchronized(absentes) {

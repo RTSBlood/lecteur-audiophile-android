@@ -2,7 +2,7 @@
 //! synchronisées SYLT, que les bibliothèques d'étiquettes génériques ne
 //! convertissent pas en texte.
 
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use super::{LyricLine, LyricWord, LyricsData};
@@ -128,11 +128,65 @@ fn read_str(enc: u8, data: &[u8]) -> (String, usize) {
     }
 }
 
-/// Indique rapidement si le fichier contient une trame SYLT.
+/// Indique si le fichier contient une trame SYLT, en ne lisant que les
+/// en-têtes des trames : l'étiquette porte souvent une pochette de plusieurs
+/// centaines de Ko, et l'analyse pose la question pour chaque MP3.
 pub fn has_sylt(path: &Path) -> bool {
-    read_tag(path)
-        .map(|(v, body)| frames(v, &body).iter().any(|(id, _)| id == "SYLT"))
-        .unwrap_or(false)
+    scan_headers(path).unwrap_or(false)
+}
+
+fn scan_headers(path: &Path) -> Option<bool> {
+    let mut f = BufReader::with_capacity(512, std::fs::File::open(path).ok()?);
+    let mut hdr = [0u8; 10];
+    f.read_exact(&mut hdr).ok()?;
+    let (version, flags) = (hdr[3], hdr[5]);
+    if &hdr[0..3] != b"ID3" || !(3..=4).contains(&version) {
+        return None;
+    }
+    let size = syncsafe(&hdr[6..10]);
+    if size == 0 || size > MAX_TAG {
+        return None;
+    }
+    if version == 3 && flags & 0x80 != 0 {
+        // Étiquette entièrement « désynchronisée » : la taille des trames ne
+        // correspond plus à leur place dans le fichier.
+        let (v, body) = read_tag(path)?;
+        return Some(frames(v, &body).iter().any(|(id, _)| id == "SYLT"));
+    }
+    let mut left = size;
+    if flags & 0x40 != 0 && left >= 4 {
+        let mut b = [0u8; 4];
+        f.read_exact(&mut b).ok()?;
+        left -= 4;
+        // Taille comptée avec ses 4 octets en v2.4, sans eux en v2.3.
+        let ext = if version == 4 { syncsafe(&b).saturating_sub(4) } else { u32::from_be_bytes(b) as usize };
+        if ext >= left {
+            return Some(false);
+        }
+        f.seek_relative(ext as i64).ok()?;
+        left -= ext;
+    }
+    while left >= 10 {
+        f.read_exact(&mut hdr).ok()?;
+        left -= 10;
+        if hdr[0] == 0 || !hdr[0..4].iter().all(|c| c.is_ascii_alphanumeric()) {
+            break;
+        }
+        let len = if version == 4 {
+            syncsafe(&hdr[4..8])
+        } else {
+            u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize
+        };
+        if len > left {
+            break;
+        }
+        if &hdr[0..4] == b"SYLT" {
+            return Some(true);
+        }
+        f.seek_relative(len as i64).ok()?;
+        left -= len;
+    }
+    Some(false)
 }
 
 /// Convertit une trame SYLT en paroles. Une entrée commençant par un saut de

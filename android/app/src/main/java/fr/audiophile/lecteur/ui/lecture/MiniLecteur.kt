@@ -24,19 +24,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -47,38 +44,18 @@ import androidx.compose.ui.unit.dp
 import fr.audiophile.lecteur.core.PlaybackStatus
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.components.Pochette
+import fr.audiophile.lecteur.ui.components.horlogeBarre
 import fr.audiophile.lecteur.ui.components.paysageCompact
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/**
- * Position de lecture, lue dans l'horloge unique de Rust à chaque image
- * pendant la lecture (appel très peu coûteux), toutes les 250 ms sinon. La
- * barre de progression, le mini-lecteur et les paroles partagent cette valeur.
- * Les composants qui la lisent via `.value` dans leur propre portée sont les
- * seuls recomposés à chaque image.
- */
-@Composable
-fun positionLecture(): State<Long> {
-    val etat by Moteur.etat.collectAsState()
-    val pos = remember { mutableLongStateOf(Moteur.positionMs()) }
-    val joue = etat?.status == PlaybackStatus.LECTURE
-    LaunchedEffect(joue, etat?.currentUid, etat?.positionMs) {
-        while (true) {
-            pos.longValue = Moteur.positionMs()
-            if (joue) withFrameMillis { } else delay(250)
-        }
-    }
-    return pos
-}
 
 @Composable
 fun MiniLecteur(onOuvrir: () -> Unit) {
     val etat by Moteur.etat.collectAsState()
     val t = etat?.current ?: return
-    val position = positionLecture()
     val duree = (etat?.durationMs ?: 0L).coerceAtLeast(1L)
+    val ecran = LocalConfiguration.current.screenWidthDp
+    val position = horlogeBarre(duree, with(LocalDensity.current) { ecran.dp.roundToPx() })
     val joue = etat?.status == PlaybackStatus.LECTURE || etat?.status == PlaybackStatus.CHARGEMENT
 
     // Balayer horizontalement pour changer de morceau.

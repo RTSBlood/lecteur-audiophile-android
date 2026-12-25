@@ -6,11 +6,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
+/// Ce qui est demandé, du moins au plus complet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScanKind {
+    /// Au lancement, sans que l'utilisateur l'ait demandé : aucun message, et
+    /// rien n'est rechargé si rien n'a changé.
+    Quiet,
+    /// Nouveaux morceaux et morceaux modifiés.
+    Changes,
+    /// Relire tous les fichiers.
+    Full,
+}
+
 #[derive(Default)]
 struct State {
     running: bool,
-    /// Demande en attente ; `true` : tout relire.
-    pending: Option<bool>,
+    /// Demande en attente.
+    pending: Option<ScanKind>,
 }
 
 #[derive(Default)]
@@ -22,10 +34,13 @@ pub struct ScanGate {
 impl ScanGate {
     /// Demande une analyse. `true` : c'est à l'appelant de la lancer ; `false` :
     /// une analyse est en cours et enchaînera sur cette demande.
-    pub fn request(&self, full: bool) -> bool {
+    pub fn request(&self, kind: ScanKind) -> bool {
         let mut s = self.state.lock();
         if s.running {
-            s.pending = Some(full || s.pending.unwrap_or(false));
+            // Rien à ajouter à l'analyse en cours pour une vérification.
+            if kind > ScanKind::Quiet {
+                s.pending = s.pending.max(Some(kind));
+            }
             return false;
         }
         s.running = true;
@@ -35,7 +50,7 @@ impl ScanGate {
 
     /// Fin d'une passe : renvoie la demande à traiter ensuite, sinon libère
     /// la place.
-    pub fn next(&self) -> Option<bool> {
+    pub fn next(&self) -> Option<ScanKind> {
         let mut s = self.state.lock();
         let next = s.pending.take();
         s.running = next.is_some();
@@ -68,46 +83,61 @@ impl ScanGate {
 
 #[cfg(test)]
 mod tests {
+    use super::ScanKind::*;
     use super::*;
 
     #[test]
     fn demande_pendant_une_analyse_traitee_a_la_suite() {
         let g = ScanGate::default();
-        assert!(g.request(false));
-        assert!(!g.request(false));
-        assert!(!g.request(true));
-        assert!(!g.request(false));
+        assert!(g.request(Changes));
+        assert!(!g.request(Changes));
+        assert!(!g.request(Full));
+        assert!(!g.request(Changes));
         // Une seule analyse de plus, la plus complète des trois demandées.
-        assert_eq!(g.next(), Some(true));
+        assert_eq!(g.next(), Some(Full));
         assert!(g.is_running());
         assert_eq!(g.next(), None);
         assert!(!g.is_running());
-        assert!(g.request(false));
+        assert!(g.request(Changes));
+    }
+
+    #[test]
+    fn verification_au_lancement_jamais_mise_en_attente() {
+        let g = ScanGate::default();
+        assert!(g.request(Quiet));
+        assert!(!g.request(Quiet));
+        assert_eq!(g.next(), None);
+        // Une vraie demande pendant la vérification est traitée à la suite.
+        assert!(g.request(Quiet));
+        assert!(!g.request(Changes));
+        assert_eq!(g.next(), Some(Changes));
+        assert!(!g.request(Quiet));
+        assert_eq!(g.next(), None);
     }
 
     #[test]
     fn interruption_oublie_la_demande_en_attente() {
         let g = ScanGate::default();
-        assert!(g.request(false));
-        assert!(!g.request(true));
+        assert!(g.request(Changes));
+        assert!(!g.request(Full));
         g.cancel();
         assert!(g.cancel_flag().load(Ordering::Relaxed));
         assert_eq!(g.next(), None);
         assert!(!g.is_running());
         // Une demande faite après l'interruption, elle, est honorée.
-        assert!(g.request(false));
+        assert!(g.request(Changes));
         g.cancel();
-        assert!(!g.request(false));
-        assert_eq!(g.next(), Some(false));
+        assert!(!g.request(Changes));
+        assert_eq!(g.next(), Some(Changes));
         assert!(!g.cancel_flag().load(Ordering::Relaxed));
     }
 
     #[test]
     fn echec_de_lancement_libere_la_place() {
         let g = ScanGate::default();
-        assert!(g.request(true));
+        assert!(g.request(Full));
         g.release();
         assert!(!g.is_running());
-        assert!(g.request(false));
+        assert!(g.request(Changes));
     }
 }

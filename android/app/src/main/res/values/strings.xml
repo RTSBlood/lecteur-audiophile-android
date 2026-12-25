@@ -47,7 +47,6 @@
     <string name="burn_in_strong_desc">For a screen left on for hours (stand, night): the content drifts slowly and constantly, up to 16 dp from the center, without extra frames; the controls disappear after 10 s without touch (a tap brings them back); the grays are darker.</string>
     <string name="byte_units">B,KB,MB,GB,TB</string>
     <string name="canal_lecture">Now playing</string>
-    <string name="canal_lecture_description">Playback controls and current track</string>
     <string name="cancel">Cancel</string>
     <string name="cannot_open_file">Cannot open this file: %1$s</string>
     <string name="cannot_read_playlist">Cannot read this playlist.</string>
@@ -135,6 +134,9 @@
     <string name="hardware_is">Hardware: %1$s</string>
     <string name="hardware_bluetooth_is">Sent to Bluetooth: %1$s</string>
     <string name="bluetooth_codec_note">The Bluetooth codec (LDAC, aptX, AAC…) then re-encodes this signal at its own rate (96 kHz with LDAC 96 kHz, for example); Android doesn\'t share it with apps.</string>
+    <string name="hidden_folder_include">Read it</string>
+    <string name="hidden_folder_text">%1$s contains a .nomedia file, which asks apps to ignore it. Read its music anyway?</string>
+    <string name="hidden_folder_title">Hidden folder</string>
     <string name="hide_lyrics">Hide lyrics</string>
     <string name="hires_desc">Each track is sent at its original sample rate and resolution. The app only resamples if the output refuses that rate; the signal path inspector shows where any conversion happens.</string>
     <string name="hw_dolby">Hardware Dolby decoding</string>
@@ -163,7 +165,7 @@
     <string name="library_empty">Your library is empty</string>
     <string name="library_empty_text">Add music folders in the settings, then start the scan.</string>
     <string name="library_scanning">Scan in progress…</string>
-    <string name="library_scanning_text">Your tracks will appear when the scan is finished.</string>
+    <string name="library_scanning_text">Your tracks appear here as they are found.</string>
     <string name="limit_fps">Limit the frame rate</string>
     <string name="limiter">Anti-clipping limiter</string>
     <string name="limiter_desc">Only acts if the equalizer or the gain exceed 0 dBFS</string>
@@ -205,7 +207,7 @@
     <string name="no_limit">No limit (native rate)</string>
     <string name="no_lyrics">No lyrics</string>
     <string name="no_lyrics_text">Place an .lrc file with the same name as the track, or embed the lyrics in its tags.</string>
-    <string name="no_playlists">No playlists. Create one or import an .m3u / .m3u8 file.</string>
+    <string name="no_playlists">No playlists. Create one or import an .m3u file.</string>
     <string name="no_processing">No processing: the samples are not modified</string>
     <string name="no_results">No results</string>
     <string name="no_results_text">Try other keywords.</string>
@@ -255,6 +257,8 @@
     <string name="playlist_exported">“%1$s” exported</string>
     <string name="position_in_track">Position in the track</string>
     <string name="position_of">%1$s of %2$s</string>
+    <string name="power_saving">Save power with the screen off</string>
+    <string name="power_saving_desc">Large buffer and Android\'s low-power mixer, from the next track on. Volume changes and notifications are then heard about half a second late. No effect in bit-perfect or exclusive mode, or with spatial audio.</string>
     <string name="preamp">Preamp</string>
     <string name="prev_track">Previous track</string>
     <string name="q_bitperfect_desc">The source samples reach the converter unchanged: no processing, no resampling, direct output.</string>
@@ -298,6 +302,8 @@
     <string name="scan_last">Last scan: %1$s added, %2$s updated, %3$s removed (%4$s in total)</string>
     <string name="scan_my_music">Scan my music</string>
     <string name="scan_new">Look for new tracks</string>
+    <string name="scan_on_start">Look for new tracks at launch</string>
+    <string name="scan_on_start_desc">When the app opens, without any message if nothing has changed</string>
     <string name="scan_running">Scan in progress: %1$s / %2$s</string>
     <string name="scan_stop">Stop the scan</string>
     <string name="search">Search</string>

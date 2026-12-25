@@ -221,21 +221,23 @@ core/                           cœur Rust (cdylib liblecteur_core.so)
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  m3u.rs  tests.rs
+            artwork.rs  compilations.rs  genres.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 générateur des liaisons Kotlin (hôte)
+essais/                         banc d'essai sur l'ordinateur (non livré)
 android/                        projet Gradle
   app/src/main/
     AndroidManifest.xml
     java/fr/audiophile/lecteur/
       App.kt
       engine/   Moteur.kt  CacheFile.kt  Capacites.kt  PontPlateforme.kt
-      playback/ PlaybackService.kt  RustPlayer.kt
+      playback/ PlaybackService.kt  RustPlayer.kt  Catalogue.kt  BoutonCasque.kt
+                FournisseurPochettes.kt
       ui/       MainActivity.kt  Racine.kt  Bienvenue.kt  ArrierePlan.kt
-                Affichage.kt  Documents.kt
+                Affichage.kt  Documents.kt  Donnees.kt
       ui/theme/ Theme.kt
       ui/components/ Artwork.kt  Communs.kt  Menus.kt  Format.kt  Navigation.kt
-                 Disposition.kt  Reorganisation.kt
+                 Disposition.kt  Reorganisation.kt  Visibilite.kt
       ui/ecrans/ Bibliotheque.kt  Listes.kt  Details.kt  Playlists.kt
                  Recherche.kt  Reglages.kt  Egaliseur.kt
       ui/lecture/ MiniLecteur.kt  EcranLecture.kt  EcranOled.kt  Paroles.kt  Feuilles.kt
@@ -248,7 +250,8 @@ docs/fr/README.md  docs/es/README.md   README traduits
 scripts/
   build-ffmpeg-android.sh       FFmpeg LGPL pour arm64-v8a / armeabi-v7a
   build-rust.ps1                cargo-ndk + liaisons Kotlin
-  build-apk.ps1                 APK installable
+  build-apk.ps1                 APK installables (64 et 32 bits)
+  essais.ps1                    tous les essais du cœur, sur l'ordinateur
 ```
 
 ## 3. Fonctionnalités ajoutées
@@ -296,7 +299,13 @@ scripts/
   écoutés, haute résolution, son immersif, sans perte, à redécouvrir.
 - **Reprise rapide** : file, morceau, position, lecture aléatoire (avec
   l'ordre d'origine) et répétition restaurés au lancement ; la position est
-  enregistrée régulièrement pendant la lecture.
+  enregistrée régulièrement pendant la lecture. Le bouton du casque (ou les
+  réglages rapides d'Android) la reprend même quand l'application a été fermée.
+- **Android Auto** : playlists, favoris, albums, artistes, titres écoutés
+  récemment, recherche et demandes vocales. L'application ne vient pas du Play
+  Store : dans les réglages d'Android Auto, touchez plusieurs fois le numéro de
+  version pour activer le mode développeur, puis cochez « Sources inconnues »
+  dans les paramètres pour les développeurs.
 - **Lecture en arrière-plan** : HyperOS et d'autres surcouches arrêtent les
   applications en arrière-plan. L'accueil et les réglages guident vers
   l'exemption de l'optimisation de la batterie (et, sur Xiaomi, vers
@@ -307,7 +316,13 @@ scripts/
 - **Analyse rapide** : les étiquettes et les caractéristiques techniques des
   formats courants sont lues par lofty ; FFmpeg n'est ouvert que pour les
   autres (Dolby, DTS, DSD, Matroska…). Deux lectures parallèles seulement sur
-  carte SD.
+  carte SD. Les morceaux apparaissent à mesure qu'ils sont trouvés, et les
+  nouveautés sont cherchées à l'ouverture de l'application.
+- **Compilations** : un album dont les morceaux ont des artistes différents et
+  aucun « artiste de l'album », rangé dans un seul dossier, apparaît comme un
+  seul album.
+- **Économie de batterie écran éteint** (option) : grand tampon et mixeur basse
+  consommation d'Android, hors bit-perfect, mode exclusif et audio spatial.
 - **Minuterie de mise en veille** avec fondu de 20 s, ou arrêt en fin de
   morceau.
 - **Ouvrir avec** : lecture directe d'un fichier audio depuis une autre
@@ -430,7 +445,7 @@ export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/27.2.12479018
 ```
 
 ```powershell
-# 3. APK installable
+# 3. APK installables
 .\scripts\build-apk.ps1
 ```
 
@@ -438,6 +453,11 @@ export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/27.2.12479018
 # 4. Installation sur le téléphone
 adb install -r .\LecteurAudiophile.apk
 ```
+
+Deux APK sont produits : `LecteurAudiophile.apk` pour les téléphones 64 bits
+(presque tous depuis 2017) et `LecteurAudiophile-32bits.apk` pour les plus
+anciens. Si Android refuse le premier (« application non compatible »), prenez
+le second.
 
 Le build Gradle doit utiliser un JDK 17 à 23 (`JAVA_HOME`, par exemple un
 JDK 21). Les bibliothèques natives embarquées dans l'APK sont réduites
@@ -452,16 +472,18 @@ $env:LIBCLANG_PATH="D:\outils\llvm"; $env:JAVA_HOME="D:\outils\jdk21"; .\scripts
 Les modules du cœur sans FFmpeg (horloge de lecture, rendu temps réel,
 tampon circulaire, filtres, file, paroles, CUE, règle Hi-Res, migration de la
 base, choix de la sortie, réglages) ont des tests unitaires ; le cœur étant
-lié à FFmpeg pour Android, ils s'exécutent sur l'hôte dans une petite crate
-jetable qui inclut ces modules par `#[path]` (en remplaçant `PcmBlock`,
-`StreamInfo` et l'extraction des paroles intégrées par des copies sans
-FFmpeg), avec `uniffi::setup_scaffolding!()` pour les types exportés. Le
-moteur complet (`player/tests.rs`) et la bibliothèque (`library/tests.rs`)
-sont testés de la même façon, avec un démultiplexeur et un décodeur de
-remplacement décrits en tête de ces fichiers.
-L'APK « release » est signé avec la clé de débogage pour pouvoir être
-installé directement ; utilisez votre propre clé pour une diffusion
-publique.
+lié à FFmpeg pour Android, ils s'exécutent sur l'ordinateur dans la crate
+`essais/`, qui inclut les vrais modules par `#[path]` et ne remplace que FFmpeg
+et les décodeurs par des doublures. Le moteur complet (`player/tests.rs`) et la
+bibliothèque (`library/tests.rs`) sont testés de la même façon.
+
+```powershell
+# Tous les essais (une quinzaine de secondes une fois compilés)
+.\scripts\essais.ps1
+```
+
+Les APK « release » sont signés avec la clé de débogage pour pouvoir être
+installés directement ; utilisez votre propre clé pour une diffusion publique.
 
 Le numéro de version figure dans `android/app/build.gradle.kts`
 (`versionCode`, `versionName`) et dans le `Cargo.toml` racine
@@ -469,6 +491,52 @@ Le numéro de version figure dans `android/app/build.gradle.kts`
 est affichée dans Réglages › À propos.
 
 ## 5. Historique des versions
+
+### 3.7.5 (code de version 15) — genres réunis, textes coupés ou peu lisibles
+
+- Un genre n'apparaît qu'une fois, même écrit différemment dans les étiquettes
+  (« J-Pop » et « J-pop », « Hip Hop » et « Hip-Hop »), sous son écriture la plus
+  courante. Les fichiers ne sont pas modifiés.
+- Le texte du bouton « Lecture aléatoire » n'est plus coupé et tient sur une
+  ligne, y compris à côté de la barre alphabétique. Avec une grande police, les
+  deux boutons grandissent ensemble.
+- Les étiquettes de qualité sous les pochettes d'album (« Dolby Atmos », « Hi-Res
+  Lossless ») ne sont plus coupées : la seconde passe à la ligne. De même pour les
+  deux boutons de batterie des réglages.
+- Les textes restent lisibles sur une pochette claire : noms des genres, haut du
+  lecteur, icône du morceau en cours.
+- Sans playlist, le texte d'aide n'est plus caché derrière le bouton « Nouvelle
+  playlist ».
+
+### 3.7.0 (code de version 10) — Android Auto, bouton du casque, batterie ménagée
+
+- **Bouton du casque** : « lecture » reprend la dernière file où elle s'était
+  arrêtée, même quand l'application a été fermée. De même pour le lecteur des
+  réglages rapides d'Android.
+- **Android Auto** : playlists, favoris, albums, artistes, titres écoutés
+  récemment, recherche et demandes vocales (voir « Fonctionnalités ajoutées »
+  pour l'activer).
+- **Les compilations** sont réunies en un seul album, « Artistes multiples », au
+  lieu d'un album par artiste.
+- **Première analyse** : les morceaux apparaissent à mesure qu'ils sont trouvés.
+  Une analyse interrompue par Android garde ce qu'elle a déjà lu.
+- **Les nouveautés** sont cherchées à l'ouverture de l'application, au plus
+  toutes les demi-heures et sans message si rien n'a changé (Réglages ›
+  Bibliothèque).
+- **Dossier masqué** : quand un dossier choisi contient un fichier `.nomedia`,
+  l'application le dit et propose de le lire quand même, au lieu d'afficher une
+  bibliothèque vide.
+- **Batterie** : pendant la lecture, le moteur se réveille au plus huit fois par
+  seconde au lieu de cent, deux ou trois écran éteint ; la barre de progression
+  et les paroles ne sont redessinées que lorsqu'elles changent, et rien ne l'est
+  téléphone verrouillé. Option « Économiser la batterie écran éteint ».
+- **Rapidité** : les listes reviennent immédiatement au retour sur un écran, les
+  vignettes sont fabriquées environ deux fois plus vite et avec moins de
+  mémoire, et l'application rend ses images et ses listes quand Android manque
+  de mémoire.
+- **Les messages** en bas de l'écran se remplacent au lieu de s'empiler.
+- **APK plus légers** : un pour les téléphones 64 bits, un pour les 32 bits.
+- Les essais du cœur font désormais partie du projet (`essais/`).
 
 ### 3.6.0 (code de version 9) — playlists, recherche et appels, 30 corrections
 

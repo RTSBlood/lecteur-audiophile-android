@@ -17,7 +17,7 @@ use std::os::raw::c_char;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use super::{AoDriver, AoShared, CallbackState, OutputInfo};
+use super::{AoDriver, AoShared, CallbackState, OpenMode, OutputInfo};
 use crate::audio::chmap::ChMap;
 use crate::audio::format::{ContentKind, OutFormat, OutputConfig};
 use crate::error::{CoreError, Result};
@@ -33,6 +33,7 @@ const AAUDIO_DIRECTION_OUTPUT: i32 = 0;
 const AAUDIO_SHARING_MODE_EXCLUSIVE: i32 = 0;
 const AAUDIO_SHARING_MODE_SHARED: i32 = 1;
 const AAUDIO_PERFORMANCE_MODE_NONE: i32 = 10;
+const AAUDIO_PERFORMANCE_MODE_POWER_SAVING: i32 = 11;
 const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
 const AAUDIO_USAGE_MEDIA: i32 = 1;
 const AAUDIO_CONTENT_TYPE_MUSIC: i32 = 2;
@@ -51,6 +52,10 @@ const WAIT_NS: i64 = 500_000_000;
 /// sans ajouter de latence perceptible aux réglages.
 const SHARED_BUFFER_SECONDS: f64 = 0.040;
 const EXCLUSIVE_BUFFER_SECONDS: f64 = 0.012;
+/// Mode économe : tampon visé, et capacité demandée (le système la réduit
+/// souvent).
+const POWER_SAVING_BUFFER_SECONDS: f64 = 0.5;
+const POWER_SAVING_CAPACITY_SECONDS: f64 = 1.0;
 /// Plafond de l'agrandissement automatique.
 const MAX_BUFFER_SECONDS: f64 = 0.250;
 
@@ -108,6 +113,7 @@ api_struct! {
         b_set_sharing_mode: "AAudioStreamBuilder_setSharingMode": fn(*mut Builder, i32);
         b_set_direction: "AAudioStreamBuilder_setDirection": fn(*mut Builder, i32);
         b_set_performance_mode: "AAudioStreamBuilder_setPerformanceMode": fn(*mut Builder, i32);
+        b_set_capacity: "AAudioStreamBuilder_setBufferCapacityInFrames": fn(*mut Builder, i32);
         b_set_data_callback: "AAudioStreamBuilder_setDataCallback": fn(*mut Builder, Option<DataCb>, *mut c_void);
         b_set_error_callback: "AAudioStreamBuilder_setErrorCallback": fn(*mut Builder, Option<ErrCb>, *mut c_void);
         b_open: "AAudioStreamBuilder_openStream": fn(*mut Builder, *mut *mut Stream) -> i32;
@@ -228,7 +234,7 @@ unsafe extern "C" fn error_callback(_stream: *mut Stream, user: *mut c_void, err
         let ctx = &*(user as *const CallbackCtx);
         log::warn!("AAudio : flux interrompu ({})", result_text(ctx.api, error));
         if let Some(shared) = ctx.shared.get() {
-            shared.disconnected.store(true, Ordering::Release);
+            shared.disconnect();
         }
     });
 }
@@ -309,7 +315,7 @@ impl AoDriver for AaudioDriver {
         "AAudio"
     }
 
-    fn open(&mut self, request: &OutputConfig, exclusive: bool) -> Result<OutputConfig> {
+    fn open(&mut self, request: &OutputConfig, mode: OpenMode) -> Result<OutputConfig> {
         self.close();
         let api = self.api()?;
         let mut builder: *mut Builder = std::ptr::null_mut();
@@ -335,23 +341,26 @@ impl AoDriver for AaudioDriver {
             (api.b_set_direction)(builder, AAUDIO_DIRECTION_OUTPUT);
             (api.b_set_sharing_mode)(
                 builder,
-                if exclusive {
+                if mode == OpenMode::Exclusive {
                     AAUDIO_SHARING_MODE_EXCLUSIVE
                 } else {
                     AAUDIO_SHARING_MODE_SHARED
                 },
             );
-            // Pas de mode « économie d'énergie » : il route vers le tampon
-            // profond (latence de plusieurs centaines de ms, horodatages
-            // grossiers) et retarde chaque réglage.
+            // Le mode « économie d'énergie » route vers le tampon profond
+            // (latence de plusieurs centaines de ms, horodatages grossiers) et
+            // retarde chaque réglage : seulement écran éteint, sur demande.
             (api.b_set_performance_mode)(
                 builder,
-                if exclusive {
-                    AAUDIO_PERFORMANCE_MODE_LOW_LATENCY
-                } else {
-                    AAUDIO_PERFORMANCE_MODE_NONE
+                match mode {
+                    OpenMode::Exclusive => AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+                    OpenMode::Shared => AAUDIO_PERFORMANCE_MODE_NONE,
+                    OpenMode::PowerSaving => AAUDIO_PERFORMANCE_MODE_POWER_SAVING,
                 },
             );
+            if mode == OpenMode::PowerSaving {
+                (api.b_set_capacity)(builder, (request.rate as f64 * POWER_SAVING_CAPACITY_SECONDS) as i32);
+            }
             (api.b_set_format)(builder, request.format.aaudio_code());
             (api.b_set_sample_rate)(builder, request.rate as i32);
 
@@ -398,13 +407,15 @@ impl AoDriver for AaudioDriver {
 
             let rate = (api.s_get_sample_rate)(stream).max(1) as u32;
             let got_exclusive = (api.s_get_sharing_mode)(stream) == AAUDIO_SHARING_MODE_EXCLUSIVE;
-            let low_latency = (api.s_get_performance_mode)(stream) == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
+            let performance = (api.s_get_performance_mode)(stream);
+            let power_saving = performance == AAUDIO_PERFORMANCE_MODE_POWER_SAVING;
             let burst = (api.s_get_frames_per_burst)(stream).max(1);
             let cap = (api.s_get_buffer_capacity)(stream).max(burst);
             self.info = OutputInfo {
                 api: "AAudio".into(),
                 exclusive: got_exclusive,
-                low_latency,
+                low_latency: performance == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+                power_saving,
                 hw_rate: api.s_get_hw_rate.map(|f| f(stream).max(0) as u32).unwrap_or(0),
                 hw_format: api.s_get_hw_format.and_then(|f| OutFormat::from_aaudio_code(f(stream))),
                 hw_channels: api.s_get_hw_channels.map(|f| f(stream).max(0) as u32).unwrap_or(0),
@@ -414,6 +425,8 @@ impl AoDriver for AaudioDriver {
             };
             let seconds = if got_exclusive {
                 EXCLUSIVE_BUFFER_SECONDS
+            } else if power_saving {
+                POWER_SAVING_BUFFER_SECONDS
             } else {
                 SHARED_BUFFER_SECONDS
             };
@@ -442,7 +455,13 @@ impl AoDriver for AaudioDriver {
                 rate,
                 chmap.describe(),
                 format.label(),
-                if got_exclusive { "exclusif" } else { "partagé" },
+                if got_exclusive {
+                    "exclusif"
+                } else if power_saving {
+                    "économe"
+                } else {
+                    "partagé"
+                },
                 self.info.hw_rate,
                 burst,
                 self.info.buffer_frames,

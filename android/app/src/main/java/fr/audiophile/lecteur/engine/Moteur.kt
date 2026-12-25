@@ -4,6 +4,8 @@ import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.tr
 import fr.audiophile.lecteur.trn
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.core.DisplaySettings
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +82,9 @@ data class VersionsBibliotheque(
 object Moteur {
     private const val TAG = "Moteur"
 
+    /** Réglage « Chercher les nouveautés au lancement » : « 0 » s'il est désactivé. */
+    const val REGLAGE_VERIFIER = "analyse_au_lancement"
+
     @Volatile
     private var engine: MusicEngine? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -126,8 +132,22 @@ object Moteur {
     /** Réglages d'affichage (plein écran, mode OLED), partagés par tous les écrans. */
     val affichage: StateFlow<DisplaySettings?> = _affichage
 
-    private val _erreurs = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** Seul le dernier message en attente compte : ils se remplacent au lieu de s'empiler. */
+    private val _erreurs = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val erreurs: SharedFlow<String> = _erreurs
+
+    private val _dossiersMasques = MutableStateFlow<List<String>>(emptyList())
+    /** Dossiers choisis que l'analyse a écartés à cause d'un fichier `.nomedia` : à confirmer. */
+    val dossiersMasques: StateFlow<List<String>> = _dossiersMasques
+
+    /** Lisible sans attendre le moteur (bouton du casque, application fermée). */
+    @Volatile
+    private var memo: SharedPreferences? = null
+    private const val MEMO_REPRISE = "reprise"
+    private const val VERIFICATION_MIN_MS = 30 * 60_000L
+
+    @Volatile
+    private var derniereVerification: Long? = null
 
     /** Le moteur, une fois initialisé. */
     val core: MusicEngine
@@ -153,18 +173,25 @@ object Moteur {
                 is EngineEvent.AnalyseProgression -> _analyse.value =
                     EtatAnalyse.EnCours(event.done.toInt(), event.total.toInt(), event.current)
                 is EngineEvent.AnalyseTerminee -> {
-                    _analyse.value = EtatAnalyse.Terminee(event.summary)
-                    dossiersIndisponibles(event.summary)?.let { _erreurs.tryEmit(it) }
+                    val resume = event.summary
+                    _analyse.value = EtatAnalyse.Terminee(resume)
+                    // La vérification au lancement n'a été demandée par personne :
+                    // une carte SD absente n'est pas à signaler à chaque fois.
+                    if (!resume.quiet) {
+                        dossiersIndisponibles(resume)?.let { _erreurs.tryEmit(it) }
+                        _dossiersMasques.value = resume.hidden
+                    }
                 }
                 is EngineEvent.AnalyseEchouee -> {
                     _analyse.value = EtatAnalyse.Inactive
-                    _erreurs.tryEmit(event.message)
+                    if (event.message.isNotEmpty()) _erreurs.tryEmit(event.message)
                 }
                 is EngineEvent.BibliothequeModifiee -> {
-                    // Après une analyse, des pochettes ont pu être ajoutées ou changées.
-                    if (LibraryDomain.MORCEAUX in event.domains) CachePochettes.vider()
+                    // Pendant une analyse, des morceaux s'ajoutent (`growing`) ; après,
+                    // des pochettes ont pu être ajoutées ou changées.
+                    if (LibraryDomain.MORCEAUX in event.domains && !event.growing) CachePochettes.vider()
                     _versions.update { v -> event.domains.fold(v) { acc, d -> acc.plus(d) } }
-                    if (LibraryDomain.FAVORIS in event.domains || LibraryDomain.MORCEAUX in event.domains) {
+                    if (!event.growing && (LibraryDomain.FAVORIS in event.domains || LibraryDomain.MORCEAUX in event.domains)) {
                         rechargerFavoris()
                     }
                 }
@@ -190,6 +217,7 @@ object Moteur {
         if (engine != null || !demarrage.compareAndSet(false, true)) return
         _echec.value = null
         val app = context.applicationContext
+        memo = app.getSharedPreferences("lecteur", Context.MODE_PRIVATE)
         scope.launch(Dispatchers.IO) {
             var nouveau: MusicEngine? = null
             try {
@@ -280,8 +308,39 @@ object Moteur {
     fun sauverSession() {
         scope.launch(Dispatchers.IO) {
             sessionPrete.first { it }
-            executer { saveSession() }
+            executer {
+                saveSession()
+                // Un fichier ouvert hors bibliothèque n'est pas enregistré.
+                val reprise = (_etat.value?.current?.id ?: -1L) >= 0
+                memo?.edit()?.putBoolean(MEMO_REPRISE, reprise)?.apply()
+            }
         }
+    }
+
+    /** Une file est-elle à reprendre ? Répond même avant le démarrage du moteur. */
+    fun repriseEnregistree(): Boolean = memo?.getBoolean(MEMO_REPRISE, false) == true
+
+    /** Attend que la file de la session précédente soit restaurée. */
+    suspend fun attendreSession() {
+        sessionPrete.first { it }
+    }
+
+    /**
+     * Cherche discrètement les nouveaux morceaux, au plus toutes les demi-heures.
+     * À appeler quand l'écran s'affiche, si l'accès à la musique est accordé.
+     */
+    fun verifierNouveautes() {
+        val maintenant = SystemClock.elapsedRealtime()
+        if (derniereVerification?.let { maintenant - it < VERIFICATION_MIN_MS } == true) return
+        derniereVerification = maintenant
+        lancer { if (getSetting(REGLAGE_VERIFIER) != "0") scanQuietly() }
+    }
+
+    /** Réponse à la question posée pour [dossiersMasques]. */
+    fun repondreDossiersMasques(inclure: Boolean) {
+        val dossiers = _dossiersMasques.value
+        _dossiersMasques.value = emptyList()
+        if (inclure) modifier { dossiers.forEach { includeHiddenFolder(it) } }
     }
 
     /**

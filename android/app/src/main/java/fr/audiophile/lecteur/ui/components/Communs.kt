@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -87,10 +89,16 @@ fun Badge(b: AudioBadge, modifier: Modifier = Modifier) {
     )
 }
 
+/** Étiquettes de qualité ; celle qui ne tient pas passe à la ligne au lieu d'être coupée. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Badges(badges: List<AudioBadge>, modifier: Modifier = Modifier, max: Int = 3) {
     if (badges.isEmpty()) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
         badges.take(max).forEach { Badge(it) }
     }
 }
@@ -165,8 +173,8 @@ fun Chargement(modifier: Modifier = Modifier) {
 }
 
 /**
- * Liste de la bibliothèque sans aucun élément. Pendant la première analyse, les
- * morceaux ne sont affichés qu'à la fin : le dire plutôt que « Aucun morceau ».
+ * Liste de la bibliothèque sans aucun élément. Au début de la première analyse,
+ * dire que les morceaux arrivent plutôt que « Aucun morceau ».
  */
 @Composable
 fun BibliothequeVide(
@@ -223,7 +231,7 @@ fun LigneMorceau(
                         Box(
                             Modifier
                                 .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), MaterialTheme.shapes.small),
+                                .background(Color.Black.copy(alpha = 0.65f), MaterialTheme.shapes.small),
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Rounded.GraphicEq, tr(R.string.now_playing_short), tint = MaterialTheme.colorScheme.primary) }
                     }

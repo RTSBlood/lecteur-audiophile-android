@@ -14,14 +14,22 @@ android {
         minSdk = 26
         targetSdk = 35
         // Identique à `[workspace.package] version` du Cargo.toml racine.
-        versionCode = 9
-        versionName = "3.6.0"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
+        versionCode = 15
+        versionName = "3.7.5"
         // Interface en anglais (par défaut), français et espagnol : seules ces
         // langues sont conservées (y compris dans les bibliothèques).
         resourceConfigurations += listOf("en", "fr", "es")
+    }
+
+    // Un APK par type de processeur : le cœur et FFmpeg en double pesaient la
+    // moitié du fichier, et un téléphone n'en utilise qu'un.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
     }
 
     buildTypes {

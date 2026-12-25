@@ -36,7 +36,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        Langue.appliquerAuCoeur()
+        // Hors du fil d'affichage : le premier appel au cœur charge 11 Mo de
+        // bibliothèques natives, ce que le démarrage du moteur fait déjà.
+        Moteur.scope.launch { Langue.appliquerAuCoeur() }
         setContent {
             LecteurTheme(sombre = true) {
                 Racine()

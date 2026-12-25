@@ -85,6 +85,7 @@ import fr.audiophile.lecteur.core.TrackInfo
 import fr.audiophile.lecteur.engine.Moteur
 import fr.audiophile.lecteur.ui.EtatAffichage
 import fr.audiophile.lecteur.ui.components.Pochette
+import fr.audiophile.lecteur.ui.components.EffetVisible
 import fr.audiophile.lecteur.ui.components.activite
 import fr.audiophile.lecteur.ui.components.formatDuree
 import kotlinx.coroutines.delay
@@ -176,10 +177,10 @@ fun EcranOled(onFermer: () -> Unit) {
     val pas = with(LocalDensity.current) { 1.dp.roundToPx() }
     val uidEntree = remember { uid }
     var decalage by remember { mutableStateOf(IntOffset.Zero) }
-    LaunchedEffect(protection, uid, pas) {
+    EffetVisible(protection, uid, pas) {
         if (protection != BurnInProtection.LEGERE) {
             decalage = IntOffset.Zero
-            return@LaunchedEffect
+            return@EffetVisible
         }
         fun nouveau() = IntOffset(Random.nextInt(-2, 3) * pas, Random.nextInt(-2, 3) * pas)
         if (uid != uidEntree) decalage = nouveau()
@@ -538,7 +539,7 @@ private fun BarreOled(position: Long, duree: Long, recherche: Boolean, teintes: 
 @Composable
 private fun positionOled(joue: Boolean, uid: ULong?, repere: Long?, debuts: List<Long>, cadence: Int?): State<Long> {
     val pos = remember { mutableLongStateOf(Moteur.positionMs()) }
-    LaunchedEffect(joue, uid, repere, debuts, cadence) {
+    EffetVisible(joue, uid, repere, debuts, cadence) {
         pos.longValue = Moteur.positionMs()
         while (joue) {
             if (cadence == null) {
@@ -565,7 +566,7 @@ private fun heureActuelle(): State<String> {
     val ctx = LocalContext.current
     val format = remember(ctx) { android.text.format.DateFormat.getTimeFormat(ctx) }
     val heure = remember(format) { mutableStateOf(format.format(Date())) }
-    LaunchedEffect(format) {
+    EffetVisible(format) {
         while (true) {
             heure.value = format.format(Date())
             delay(60_000L - System.currentTimeMillis() % 60_000L + 50L)

@@ -55,11 +55,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import fr.audiophile.lecteur.core.LibraryDomain
-import fr.audiophile.lecteur.core.MusicEngine
 import fr.audiophile.lecteur.core.SmartPlaylist
 import fr.audiophile.lecteur.engine.EtatAnalyse
 import fr.audiophile.lecteur.engine.Moteur
+import fr.audiophile.lecteur.ui.components.DialogueConfirmation
+import fr.audiophile.lecteur.ui.components.EffetVisible
 import fr.audiophile.lecteur.ui.components.EtatVide
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.Routes
@@ -77,6 +77,10 @@ import fr.audiophile.lecteur.ui.ecrans.EcranReglages
 import fr.audiophile.lecteur.ui.lecture.EcranLecture
 import fr.audiophile.lecteur.ui.lecture.EcranOled
 import fr.audiophile.lecteur.ui.lecture.MiniLecteur
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun permissionsAudio(): Array<String> =
     if (Build.VERSION.SDK_INT >= 33) {
@@ -94,35 +98,6 @@ fun permissionMusique(): String =
 
 fun accesMusiqueAccorde(ctx: Context): Boolean =
     ContextCompat.checkSelfPermission(ctx, permissionMusique()) == PackageManager.PERMISSION_GRANTED
-
-/** Parties de la bibliothèque dont dépendent les écrans. */
-object Domaines {
-    val MORCEAUX = setOf(LibraryDomain.MORCEAUX)
-    val FAVORIS = setOf(LibraryDomain.FAVORIS, LibraryDomain.MORCEAUX)
-    val PLAYLISTS = setOf(LibraryDomain.PLAYLISTS, LibraryDomain.MORCEAUX)
-    val HISTORIQUE = setOf(LibraryDomain.HISTORIQUE, LibraryDomain.MORCEAUX)
-}
-
-/**
- * Charge des données du moteur. Elles ne sont rechargées que si une partie
- * de la bibliothèque dont elles dépendent (`domaines`) a changé : ajouter un
- * favori ne recharge pas la liste de tous les titres. L'ancienne valeur reste
- * affichée pendant le rechargement (pas de clignotement).
- *
- * `null` tant que rien n'est encore chargé : l'écran montre [Chargement] et non
- * « Aucun morceau », et une liste dessinée seulement une fois remplie retrouve
- * sa position au retour. `defaut` : valeur en cas d'erreur.
- */
-@Composable
-fun <T> donnees(defaut: T, domaines: Set<LibraryDomain>, vararg cles: Any?, bloc: MusicEngine.() -> T): T? {
-    val versions by Moteur.versions.collectAsState()
-    val cle = domaines.map { versions.de(it) }
-    val toutes = arrayOf<Any?>(cle, *cles)
-    val v by produceState<T?>(null, *toutes) {
-        value = Moteur.lire(defaut, bloc)
-    }
-    return v
-}
 
 @Composable
 fun Racine() {
@@ -167,6 +142,42 @@ fun Racine() {
     }
 }
 
+/** L'écran d'abord : la vérification de la bibliothèque attend un peu. */
+private const val VERIFICATION_APRES_MS = 2_000L
+
+/** Durée minimale d'affichage d'un message avant qu'un autre le remplace. */
+private const val MESSAGE_MIN_MS = 1_200L
+
+/**
+ * Messages en bas de l'écran. Un nouveau message remplace le précédent, au lieu
+ * d'attendre son tour ; le même message répété n'est affiché qu'une fois.
+ */
+@Composable
+private fun MessagesBrefs(snackbar: SnackbarHostState) {
+    LaunchedEffect(snackbar) {
+        var affichage: Job? = null
+        Moteur.erreurs.collect { message ->
+            if (snackbar.currentSnackbarData?.visuals?.message == message) return@collect
+            affichage?.cancelAndJoin()
+            affichage = launch { snackbar.showSnackbar(message) }
+            // Pendant ce temps, seul le dernier message arrivé est retenu.
+            delay(MESSAGE_MIN_MS)
+        }
+    }
+}
+
+/** Dossier choisi mais écarté par l'analyse : dire pourquoi, et proposer de l'inclure. */
+@Composable
+private fun DossiersMasques() {
+    val dossiers by Moteur.dossiersMasques.collectAsState()
+    if (dossiers.isEmpty()) return
+    DialogueConfirmation(
+        tr(R.string.hidden_folder_title),
+        tr(R.string.hidden_folder_text, dossiers.joinToString(", ")),
+        tr(R.string.hidden_folder_include),
+    ) { oui -> Moteur.repondreDossiersMasques(oui) }
+}
+
 @Composable
 private fun Principal() {
     val nav = rememberNavController()
@@ -176,9 +187,14 @@ private fun Principal() {
     val analyse by Moteur.analyse.collectAsState()
     val etat by Moteur.etat.collectAsState()
 
-    LaunchedEffect(Unit) {
-        Moteur.erreurs.collect { snackbar.showSnackbar(it) }
+    MessagesBrefs(snackbar)
+    val ctx = LocalContext.current
+    // Musique ajoutée depuis la dernière fois, une fois l'écran affiché.
+    EffetVisible {
+        delay(VERIFICATION_APRES_MS)
+        if (accesMusiqueAccorde(ctx)) Moteur.verifierNouveautes()
     }
+    DossiersMasques()
 
     // Mode OLED : fond noir pur jusque sous les barres système (masquées).
     val oled = route == Routes.OLED

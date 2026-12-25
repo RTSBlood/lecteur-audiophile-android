@@ -65,7 +65,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -83,6 +82,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -104,16 +104,31 @@ import fr.audiophile.lecteur.engine.elementFile
 import fr.audiophile.lecteur.ui.components.Badges
 import fr.audiophile.lecteur.ui.components.LocalNav
 import fr.audiophile.lecteur.ui.components.Pochette
+import fr.audiophile.lecteur.ui.components.horlogeBarre
 import fr.audiophile.lecteur.ui.components.Routes
 import fr.audiophile.lecteur.ui.components.formatDuree
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalConfiguration
 
 private fun couleur(argb: UInt) = Color(argb.toInt())
 
-/** Assombrit une couleur pour garantir la lisibilité du texte blanc. */
-private fun assombrir(c: Color, f: Float) = Color(c.red * f, c.green * f, c.blue * f, 1f)
+/** Luminance du fond au-delà de laquelle le petit texte blanc se lit mal. */
+private const val LUMINANCE_MAX = 0.12f
+
+/**
+ * Assombrit une couleur, davantage si elle est claire (jaune, rose pâle…), pour
+ * garantir la lisibilité du texte blanc.
+ */
+private fun assombrir(c: Color, f: Float): Color {
+    var k = f
+    while (true) {
+        val r = Color(c.red * k, c.green * k, c.blue * k, 1f)
+        if (r.luminance() <= LUMINANCE_MAX) return r
+        k *= 0.95f
+    }
+}
 
 /** Éclaircit une couleur (accent lisible sur fond sombre). */
 private fun eclaircir(c: Color, f: Float) =
@@ -164,8 +179,6 @@ fun EcranLecture(onFermer: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
 
     val joue = etat?.status == PlaybackStatus.LECTURE || etat?.status == PlaybackStatus.CHARGEMENT
-    // Horloge unique, lue à chaque image : barre de progression et paroles.
-    val position = positionLecture()
     val duree = (etat?.durationMs ?: t.durationMs).coerceAtLeast(1L)
     val favori = t.id in favoris
 
@@ -180,7 +193,7 @@ fun EcranLecture(onFermer: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onFermer) { Icon(Icons.Rounded.KeyboardArrowDown, tr(R.string.collapse_player), tint = texte) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(tr(R.string.now_playing_caps), style = MaterialTheme.typography.labelSmall, color = texte.copy(alpha = 0.7f))
+                Text(tr(R.string.now_playing_caps), style = MaterialTheme.typography.labelSmall, color = texte.copy(alpha = 0.8f))
                 Text(
                     t.album,
                     style = MaterialTheme.typography.bodySmall,
@@ -254,7 +267,7 @@ fun EcranLecture(onFermer: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             if (paroles) {
-                VueParoles(t, texte, position)
+                VueParoles(t, texte)
             } else {
                 PagerPochettes(
                     index = etat?.queueIndex?.toInt() ?: 0,
@@ -461,7 +474,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         entete()
                         infos()
-                        BarreProgression(position, duree, etat?.currentUid, texte, accent)
+                        BarreProgression(duree, etat?.currentUid, texte, accent)
                         commandes()
                         barreBas()
                     }
@@ -482,7 +495,7 @@ fun EcranLecture(onFermer: () -> Unit) {
                 )
                 Spacer(Modifier.height(16.dp))
                 infos()
-                BarreProgression(position, duree, etat?.currentUid, texte, accent)
+                BarreProgression(duree, etat?.currentUid, texte, accent)
                 commandes()
                 barreBas()
             }
@@ -590,17 +603,18 @@ private fun PagerPochettes(
 
 /**
  * Barre de recherche de précision avec aperçu du temps visé. Seul ce
- * composant est recomposé à chaque image (lecture de l'horloge).
+ * composant est recomposé quand la position avance d'un pixel.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BarreProgression(position: State<Long>, duree: Long, uid: ULong?, texte: Color, accent: Color) {
+private fun BarreProgression(duree: Long, uid: ULong?, texte: Color, accent: Color) {
     var glisse by remember { mutableStateOf<Float?>(null) }
     // Morceau visé par le geste : si un autre commence avant le relâchement, le
     // geste est abandonné au lieu de s'appliquer au nouveau.
     var vise by remember { mutableStateOf<ULong?>(null) }
     LaunchedEffect(uid) { glisse = null }
-    val pos = position.value
+    val ecran = LocalConfiguration.current.screenWidthDp
+    val pos by horlogeBarre(duree, with(LocalDensity.current) { ecran.dp.roundToPx() })
     val valeur = glisse ?: (pos.toFloat() / duree).coerceIn(0f, 1f)
     val affiche = glisse?.let { (it * duree).toLong() } ?: pos
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {

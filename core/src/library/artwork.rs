@@ -3,13 +3,14 @@
 //! couleurs dominantes pour l'arrière-plan dynamique.
 
 use std::collections::HashSet;
+use std::io::Cursor;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, ImageReader};
 use lru::LruCache;
 use parking_lot::Mutex;
 
@@ -27,24 +28,45 @@ struct Rendered {
     palette: ArtPalette,
 }
 
-/// Réduit une image aux deux tailles affichées et en tire la palette.
+/// Côté maximal et mémoire maximale d'une image décodée : au-delà, un petit
+/// fichier démesuré (20 000 × 20 000) prendrait des centaines de Mo.
+const MAX_SIDE: u32 = 8192;
+const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Décode une image, quel que soit son format, dans ces limites.
+fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODED_BYTES);
+    r.limits(limits);
+    Ok(r.decode()?)
+}
+
+/// Réduit une image pour qu'elle tienne dans `size`, sans jamais l'agrandir.
+fn fit(img: &DynamicImage, size: ArtSize, filter: FilterType) -> Option<DynamicImage> {
+    let px = size.pixels();
+    let (w, h) = img.dimensions();
+    (w > px || h > px).then(|| img.resize(px, px, filter))
+}
+
+/// Réduit une image aux deux tailles affichées et en tire la palette. Seule
+/// la grande taille part de l'image d'origine (souvent 3000 × 3000) ; la
+/// miniature et la palette partent du résultat, à une fraction du coût.
 fn render(img: &DynamicImage) -> Result<Rendered> {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return Err(CoreError::Image("0 × 0".into()));
     }
-    let scaled = |size: ArtSize, quality: u8| {
-        let px = size.pixels();
-        if w > px || h > px {
-            encode_jpeg(&img.resize(px, px, FilterType::Lanczos3), quality)
-        } else {
-            encode_jpeg(img, quality)
-        }
-    };
+    let reduced = fit(img, ArtSize::Grande, FilterType::Triangle);
+    let large = reduced.as_ref().unwrap_or(img);
+    let thumb = fit(large, ArtSize::Miniature, FilterType::Lanczos3);
+    let small = thumb.as_ref().unwrap_or(large);
     Ok(Rendered {
-        large: scaled(ArtSize::Grande, 90)?,
-        small: scaled(ArtSize::Miniature, 85)?,
-        palette: compute_palette(img),
+        large: encode_jpeg(large, 90)?,
+        small: encode_jpeg(small, 85)?,
+        palette: compute_palette(small),
     })
 }
 
@@ -68,7 +90,7 @@ impl ExternalArt {
     fn rendered(&self) -> Option<&Rendered> {
         self.rendered
             .get_or_init(|| {
-                let img = image::load_from_memory(&self.source).ok()?;
+                let img = decode(&self.source).ok()?;
                 render(&img).ok()
             })
             .as_ref()
@@ -245,12 +267,11 @@ impl ArtworkCache {
     fn load_source(track_path: &str) -> Option<DynamicImage> {
         let p = Path::new(track_path);
         if let Some(bytes) = embedded_picture(p) {
-            if let Ok(img) = image::load_from_memory(&bytes) {
+            if let Ok(img) = decode(&bytes) {
                 return Some(img);
             }
         }
-        let folder = folder_image(p.parent()?)?;
-        image::open(folder).ok()
+        decode(&std::fs::read(folder_image(p.parent()?)?).ok()?).ok()
     }
 
     /// Les deux tailles et la palette sont-elles sur disque ? Android peut

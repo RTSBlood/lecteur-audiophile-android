@@ -83,6 +83,10 @@ pub struct AudioSettings {
     pub fade_on_pause: bool,
     pub limiter: bool,
     pub bit_perfect_usb: bool,
+    /// Écran éteint, sortie économe : grand tampon et mixeur basse
+    /// consommation d'Android. Un réglage ou une atténuation s'entend alors
+    /// avec environ une demi-seconde de retard.
+    pub power_saving: bool,
     pub tap_action: TapAction,
     /// Retard supplémentaire de la sortie que le système ne signale pas
     /// (certains casques Bluetooth, effets du constructeur), en ms : la
@@ -138,6 +142,7 @@ impl Default for AudioSettings {
             fade_on_pause: true,
             limiter: true,
             bit_perfect_usb: false,
+            power_saving: false,
             tap_action: TapAction::MorceauSeul,
             latency_compensation_ms: 0,
         }
@@ -186,6 +191,7 @@ impl AudioSettings {
             ("audio.fade_pause", self.fade_on_pause.to_string()),
             ("audio.limiter", self.limiter.to_string()),
             ("audio.bit_perfect_usb", self.bit_perfect_usb.to_string()),
+            ("audio.power_saving", self.power_saving.to_string()),
             ("lecture.toucher", Self::enum_name(self.tap_action)),
             ("audio.latency_comp_ms", self.latency_compensation_ms.to_string()),
         ];
@@ -261,6 +267,7 @@ impl AudioSettings {
             fade_on_pause: b("audio.fade_pause", d.fade_on_pause),
             limiter: b("audio.limiter", d.limiter),
             bit_perfect_usb: b("audio.bit_perfect_usb", d.bit_perfect_usb),
+            power_saving: b("audio.power_saving", d.power_saving),
             tap_action: match get("lecture.toucher").as_deref() {
                 Some("SuiteDeLaListe") => TapAction::SuiteDeLaListe,
                 _ => TapAction::MorceauSeul,

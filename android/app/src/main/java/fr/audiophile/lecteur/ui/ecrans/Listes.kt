@@ -7,14 +7,18 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -88,21 +92,32 @@ fun lireTout(liste: List<TrackInfo>, aleatoire: Boolean = false) {
     Moteur.commander { playTracks(ids, depart.toUInt(), aleatoire) }
 }
 
-/** Boutons « Lecture » et « Aléatoire ». */
+/**
+ * Boutons « Lecture » et « Aléatoire ». Marges et icônes réduites pour que
+ * « Lecture aléatoire » tienne sur une ligne dès 360 dp de large, même à côté
+ * de la barre alphabétique ; avec une grande police, le texte passe à la ligne
+ * et les deux boutons grandissent ensemble.
+ */
 @Composable
 fun BoutonsLecture(liste: List<TrackInfo>, modifier: Modifier = Modifier) {
-    Row(modifier.padding(horizontal = MargeEcran, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { lireTout(liste) }, enabled = liste.isNotEmpty(), modifier = Modifier.weight(1f).height(48.dp)) {
-            Icon(Icons.Rounded.PlayArrow, null)
+    val marges = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    Row(
+        modifier.padding(horizontal = MargeEcran, vertical = 8.dp).height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val taille = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+        Button(onClick = { lireTout(liste) }, enabled = liste.isNotEmpty(), modifier = taille, contentPadding = marges) {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(tr(R.string.play))
         }
         FilledTonalButton(
             onClick = { lireTout(liste, aleatoire = true) },
             enabled = liste.isNotEmpty(),
-            modifier = Modifier.weight(1f).height(48.dp),
+            modifier = taille,
+            contentPadding = marges,
         ) {
-            Icon(Icons.Rounded.Shuffle, null)
+            Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(tr(R.string.shuffle))
         }

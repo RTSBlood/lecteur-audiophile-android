@@ -13,7 +13,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use crate::audio::chmap::ChMap;
 use crate::audio::decode::DecoderKind;
@@ -21,7 +21,7 @@ use crate::audio::filter::dynamics::volume_curve;
 use crate::audio::filter::PcmBlock;
 use crate::audio::format::{ContentKind, OutFormat, OutputConfig};
 use crate::audio::out::render::{DspParams, EqParams, GainSegment};
-use crate::audio::out::{create_driver, AoDriver, AoShared, OutputInfo};
+use crate::audio::out::{create_driver, AoDriver, AoShared, OpenMode, OutputInfo};
 use crate::audio::quality;
 use crate::error::{CoreError, Result};
 use crate::platform::{
@@ -50,6 +50,17 @@ const MAX_OUTPUT_FAILURES: u32 = 3;
 /// Morceaux illisibles d'affilée avant d'arrêter la lecture : au-delà, c'est
 /// le support qui manque (carte SD retirée), pas quelques fichiers.
 const MAX_UNREADABLE: usize = 20;
+/// Attente entre deux passages du moteur quand un événement est proche :
+/// démarrage du son, changement de morceau, fin de la file.
+const WAIT_SHORT: f64 = 0.010;
+/// En régime établi, avec plusieurs secondes d'avance dans le tampon. Les
+/// commandes et la coupure du flux réveillent le moteur sans attendre.
+const WAIT_STEADY: f64 = 0.2;
+const WAIT_SCREEN_OFF: f64 = 1.0;
+/// En pause ou à l'arrêt.
+const WAIT_IDLE: f64 = 1.0;
+/// Pas du fondu de la minuterie de veille.
+const WAIT_SLEEP_FADE: f64 = 0.04;
 /// Bits significatifs que transporte la chaîne de lecture (flottant 32 bits).
 const CHAIN_BITS: u32 = 24;
 
@@ -102,11 +113,14 @@ struct GainEntry {
 
 pub struct Engine {
     rx: Receiver<Command>,
+    /// Pour que la sortie puisse réveiller le moteur.
+    wake: Sender<Command>,
     shared: Arc<PlayerShared>,
     emit: Emitter,
     platform: Arc<dyn PlatformBridge>,
     settings: AudioSettings,
     caps: DeviceCaps,
+    screen_on: bool,
     queue: Queue,
     driver: Box<dyn AoDriver>,
     ao: Option<Arc<AoShared>>,
@@ -114,6 +128,8 @@ pub struct Engine {
     /// Configuration demandée au pilote après la préparation par Android.
     ao_wanted: Option<OutputConfig>,
     ao_cfg: Option<OutputConfig>,
+    /// Mode demandé au pilote pour la sortie en cours.
+    ao_mode: OpenMode,
     out_info: OutputInfo,
     prepared: PreparedOutput,
     /// Résolution de la source annoncée lors de la dernière préparation.
@@ -207,6 +223,7 @@ fn khz(rate: u32) -> String {
 impl Engine {
     pub fn new(
         rx: Receiver<Command>,
+        wake: Sender<Command>,
         shared: Arc<PlayerShared>,
         emit: Emitter,
         platform: Arc<dyn PlatformBridge>,
@@ -216,17 +233,20 @@ impl Engine {
         shared.state.write().latency_compensation = settings.latency_compensation_seconds();
         Engine {
             rx,
+            wake,
             shared,
             emit,
             platform,
             settings,
             caps,
+            screen_on: true,
             queue: Queue::new(),
             driver: create_driver(),
             ao: None,
             ao_request: None,
             ao_wanted: None,
             ao_cfg: None,
+            ao_mode: OpenMode::Shared,
             out_info: OutputInfo::default(),
             prepared: PreparedOutput::neutral(),
             prepared_bits: 0,
@@ -270,13 +290,9 @@ impl Engine {
 
     pub fn run(&mut self) {
         loop {
-            let busy = matches!(self.status, PlaybackStatus::Lecture | PlaybackStatus::Chargement) || self.ending;
-            let timeout = if busy {
-                Duration::from_millis(10)
-            } else {
-                Duration::from_millis(250)
-            };
-            match self.rx.recv_timeout(timeout) {
+            #[cfg(test)]
+            self.shared.ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match self.rx.recv_timeout(self.next_wait()) {
                 Ok(Command::Shutdown) => break,
                 Ok(cmd) => {
                     self.guarded(|e| e.handle(cmd));
@@ -299,6 +315,47 @@ impl Engine {
         }
         self.pause_output(PauseFade::Off);
         self.close_output();
+    }
+
+    /// Temps pendant lequel rien n'est à faire, sauf commande reçue ou flux
+    /// coupé. Le tampon garde plusieurs secondes d'avance : le moteur dort
+    /// jusqu'à la prochaine échéance au lieu de vérifier cent fois par seconde.
+    fn next_wait(&self) -> Duration {
+        let seconds = match self.status {
+            PlaybackStatus::Lecture => self.playing_wait(),
+            PlaybackStatus::Chargement => WAIT_SHORT,
+            _ => WAIT_IDLE,
+        };
+        Duration::from_secs_f64(seconds.max(WAIT_SHORT))
+    }
+
+    fn playing_wait(&self) -> f64 {
+        let Some(ao) = self.ao.as_ref() else { return WAIT_SHORT };
+        if ao.disconnected.load(std::sync::atomic::Ordering::Acquire) {
+            // Aucune sortie disponible : prochaine tentative prévue.
+            return self
+                .reconnect_at
+                .map(|t| t.saturating_duration_since(Instant::now()).as_secs_f64())
+                .unwrap_or(WAIT_SHORT);
+        }
+        if !self.ao_started {
+            return WAIT_SHORT;
+        }
+        // Jamais plus de la moitié de l'avance : le tampon ne se vide pas, et
+        // la fin de la file ou d'un morceau à enchaîner est approchée à temps.
+        let steady = if self.screen_on { WAIT_STEADY } else { WAIT_SCREEN_OFF };
+        let mut wait = steady.min(ao.buffered_seconds() * 0.5);
+        // Le morceau suivant devient audible : titre et pochette changent alors.
+        if let Some(played) = self.shared.played_frames() {
+            if let Some(next) = self.shared.timeline.lock().get(1) {
+                wait = wait.min((next.start_frame as f64 - played) / ao.rate() + 0.002);
+            }
+        }
+        if let Some(deadline) = self.sleep.as_ref().and_then(|s| s.deadline_ns) {
+            let left = (deadline - monotonic_ns()) as f64 / 1e9 - SLEEP_FADE_SECONDS;
+            wait = wait.min(if left > 0.0 { left } else { WAIT_SLEEP_FADE });
+        }
+        wait
     }
 
     /// Exécute une étape en interceptant toute panique : le thread du moteur
@@ -507,7 +564,9 @@ impl Engine {
                     self.recheck_engaged()?;
                 }
             }
-            Command::Shutdown => {}
+            // La sortie change de mode au prochain morceau, sans couper celui-ci.
+            Command::Screen(on) => self.screen_on = on,
+            Command::Wake | Command::Shutdown => {}
         }
         Ok(())
     }
@@ -594,9 +653,31 @@ impl Engine {
         Ok(wanted)
     }
 
-    /// Le mode exclusif (MMAP) est-il à demander pour ce contenu ?
-    fn exclusive_for(&self, content: ContentKind, prepared: &PreparedOutput) -> bool {
-        self.settings.exclusive_mode && content == ContentKind::Pcm && !prepared.bit_perfect
+    /// Mode à demander au pilote. Le mode économe ne vaut que pour la stéréo
+    /// passant par le mixeur ordinaire : un son spatialisé suit la tête et ne
+    /// supporte pas un grand retard, un DAC bit-perfect n'y passe pas.
+    fn mode_for(&self, cfg: &OutputConfig, prepared: &PreparedOutput) -> OpenMode {
+        if cfg.content != ContentKind::Pcm || prepared.bit_perfect {
+            return OpenMode::Shared;
+        }
+        if self.settings.exclusive_mode {
+            return OpenMode::Exclusive;
+        }
+        let spatialized = cfg.spatialize
+            && self.caps.spatializer_available
+            && self.caps.spatializer_enabled
+            && self.caps.spatializer_stereo;
+        if self.settings.power_saving && !self.screen_on && cfg.channels() == 2 && !spatialized {
+            OpenMode::PowerSaving
+        } else {
+            OpenMode::Shared
+        }
+    }
+
+    /// La sortie en cours convient-elle à `req`, sauf pour son mode (écran
+    /// éteint ou rallumé depuis) ?
+    fn mode_outdated(&self, req: &OutputConfig) -> bool {
+        self.ao.is_some() && self.mode_for(req, &self.prepared) != self.ao_mode
     }
 
     fn open_output(&mut self, req: &OutputConfig) -> Result<OutputConfig> {
@@ -607,7 +688,8 @@ impl Engine {
         };
         let prepared = self.prepare_for(req, bits);
         let wanted = Self::wanted_config(req, &prepared)?;
-        let actual = match self.driver.open(&wanted, self.exclusive_for(req.content, &prepared)) {
+        let mode = self.mode_for(req, &prepared);
+        let actual = match self.driver.open(&wanted, mode) {
             Ok(a) => a,
             Err(e) if req.content == ContentKind::Pcm => {
                 log::warn!("{e} ; nouvelle tentative");
@@ -616,7 +698,12 @@ impl Engine {
             Err(e) => return Err(e),
         };
         let shared = AoShared::new(actual.clone());
+        let wake = self.wake.clone();
+        shared.set_waker(move || {
+            let _ = wake.send(Command::Wake);
+        });
         self.driver.attach(shared.clone())?;
+        self.ao_mode = mode;
         self.out_info = self.driver.info();
         self.prepared = prepared;
         self.prepared_bits = bits;
@@ -663,7 +750,7 @@ impl Engine {
         }
         let mut last = None;
         for a in attempts {
-            match self.driver.open(&a, false) {
+            match self.driver.open(&a, OpenMode::Shared) {
                 Ok(cfg) => return Ok(cfg),
                 Err(e) => last = Some(e),
             }
@@ -754,7 +841,9 @@ impl Engine {
             PauseFade::Always => true,
         };
         let mut faded = false;
-        if wanted && pcm {
+        // Mode économe : le rappel suivant peut être loin, le fondu ne serait
+        // pas rendu à temps. Android adoucit lui-même la coupure.
+        if wanted && pcm && !self.out_info.power_saving {
             ao.set_target_gain(0.0);
             let deadline = Instant::now() + Duration::from_millis(80);
             while ao.current_gain() > 0.0 && Instant::now() < deadline {
@@ -840,8 +929,8 @@ impl Engine {
         self.driver.close();
         self.ao_started = false;
         self.callbacks_stopped = true;
-        let exclusive = self.exclusive_for(cfg.content, &self.prepared);
-        let reopened = match self.driver.open(&cfg, exclusive) {
+        let mode = self.mode_for(&cfg, &self.prepared);
+        let reopened = match self.driver.open(&cfg, mode) {
             Ok(actual) if actual == cfg => match self.driver.attach(ao) {
                 Ok(()) => true,
                 Err(e) => {
@@ -856,6 +945,7 @@ impl Engine {
             }
         };
         if reopened {
+            self.ao_mode = mode;
             self.out_info = self.driver.info();
             self.device_dirty = false;
         } else {
@@ -874,7 +964,12 @@ impl Engine {
         if !(enough || (draining && ao.ring.available_read() > 0)) {
             return;
         }
-        let fade = self.fade_in_next_start && self.settings.fade_on_pause && ao.config.content == ContentKind::Pcm;
+        // Le tampon du périphérique contient-il encore la suite du morceau ? Le
+        // fondu tomberait après elle, au milieu de la musique.
+        let fade = self.fade_in_next_start
+            && self.settings.fade_on_pause
+            && ao.config.content == ContentKind::Pcm
+            && !self.device_dirty;
         if fade {
             ao.set_gain_immediate(0.0);
         }
@@ -927,10 +1022,11 @@ impl Engine {
             self.reconnect_elsewhere(&req, wanted, &prepared);
             return;
         }
-        let exclusive = self.exclusive_for(cfg.content, &prepared);
-        match self.driver.open(&cfg, exclusive) {
+        let mode = self.mode_for(&cfg, &prepared);
+        match self.driver.open(&cfg, mode) {
             Ok(actual) if actual == cfg => {
                 if self.driver.attach(ao.clone()).is_ok() {
+                    self.ao_mode = mode;
                     self.out_info = self.driver.info();
                     self.device_dirty = false;
                     ao.disconnected.store(false, std::sync::atomic::Ordering::Release);
@@ -962,8 +1058,8 @@ impl Engine {
     fn reconnect_elsewhere(&mut self, req: &OutputConfig, wanted: Option<OutputConfig>, prepared: &PreparedOutput) {
         let available = match wanted {
             Some(w) if req.content == ContentKind::Pcm => {
-                let exclusive = self.exclusive_for(req.content, prepared);
-                self.driver.open(&w, exclusive).or_else(|_| self.open_fallback(req)).map(|_| ())
+                let mode = self.mode_for(req, prepared);
+                self.driver.open(&w, mode).or_else(|_| self.open_fallback(req)).map(|_| ())
             }
             // Passthrough ou DoP refusé : le chargement repasse en PCM.
             _ => Ok(()),
@@ -1194,7 +1290,9 @@ impl Engine {
         let gain = self.rg_gain(&p);
         p.set_gain(gain);
         let (req, target) = self.decide_for(&mut p, position)?;
-        let (p, target) = if self.ao.is_none() || self.ao_request.as_ref() != Some(&req) {
+        // La musique est déjà interrompue : c'est le moment de changer de mode.
+        let reopen = self.ao_request.as_ref() != Some(&req) || self.mode_outdated(&req);
+        let (p, target) = if self.ao.is_none() || reopen {
             self.open_for(p, &req, target, position)?
         } else {
             (p, target)
@@ -1498,6 +1596,11 @@ impl Engine {
             if rg_changed {
                 self.refresh_gains();
             }
+            // Écran rallumé et réglage du son en cours : le grand tampon du mode
+            // économe le ferait entendre en retard.
+            if self.ao_mode == OpenMode::PowerSaving && self.screen_on {
+                self.reload_current(true)?;
+            }
             // Égaliseur, crossfeed, limiteur : transmis au rendu temps réel,
             // entendus après la seule latence du périphérique.
             self.push_dsp();
@@ -1728,7 +1831,13 @@ impl Engine {
         p.set_gain(gain);
         let (req, target) = self.decide_for(&mut p, 0.0)?;
         let same = self.ao.is_some() && self.ao_request.as_ref() == Some(&req) && req.content == ContentKind::Pcm;
-        if same {
+        // Écran éteint ou rallumé depuis : la sortie change de mode entre deux
+        // morceaux, mais jamais au milieu d'un album enchaîné.
+        let previous = self.shared.timeline.lock().back().map(|s| s.uid);
+        let in_album = previous
+            .and_then(|u| self.queue.get(u))
+            .is_some_and(|e| Queue::consecutive_album(&e.item, &p.entry.item));
+        if same && (in_album || !self.mode_outdated(&req)) {
             let cfg = self.ao_cfg.clone().expect("sortie ouverte");
             p.set_target(output::target_for_output(&cfg, target.binaural));
             self.binaural_wanted = target.binaural;
@@ -2322,6 +2431,8 @@ impl Engine {
             crate::i18n::t("om_bitstream").to_string()
         } else if self.prepared.bit_perfect {
             crate::i18n::t("om_usb_bitperfect").to_string()
+        } else if info_out.power_saving {
+            crate::i18n::t("om_power_saving").to_string()
         } else if info_out.exclusive {
             crate::i18n::t("om_exclusive").to_string()
         } else {

@@ -106,8 +106,8 @@ private fun BoutonOptions(onClick: () -> Unit) {
 @Composable
 fun EcranAlbum(cle: String) {
     val nav = LocalNav.current
-    val album = donnees<AlbumInfo?>(null, Domaines.MORCEAUX, cle) { album(cle) }
-    val charges = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, cle) { albumTracks(cle) }
+    val album = donnees<AlbumInfo?>("album", null, Domaines.MORCEAUX, cle) { album(cle) }
+    val charges = donnees("album.titres", emptyList<TrackInfo>(), Domaines.MORCEAUX, cle) { albumTracks(cle) }
     val morceaux = charges.orEmpty()
     val plusieursDisques = remember(morceaux) { morceaux.map { it.discNo }.distinct().size > 1 }
     val compact = paysageCompact()
@@ -214,7 +214,7 @@ fun EcranAlbum(cle: String) {
 
 @Composable
 fun EcranArtiste(nom: String) {
-    val detail = donnees<ArtistDetail?>(null, Domaines.MORCEAUX, nom) { artistDetail(nom) }
+    val detail = donnees<ArtistDetail?>("artiste", null, Domaines.MORCEAUX, nom) { artistDetail(nom) }
     val compact = paysageCompact()
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
@@ -270,7 +270,7 @@ fun EcranArtiste(nom: String) {
 
 @Composable
 fun EcranGenre(nom: String) {
-    val charges = donnees(emptyList<TrackInfo>(), Domaines.MORCEAUX, nom) { genreTracks(nom) }
+    val charges = donnees("genre.titres", emptyList<TrackInfo>(), Domaines.MORCEAUX, nom) { genreTracks(nom) }
     val morceaux = charges.orEmpty()
     var menu by remember { mutableStateOf(false) }
     val resume = "${trn(R.plurals.n_tracks, morceaux.size)} · ${formatDureeLongue(morceaux.sumOf { it.durationMs })}"
@@ -320,7 +320,7 @@ fun ContenuDossier(chemin: String?) {
     val nav = LocalNav.current
     val haptique = LocalHapticFeedback.current
     var menu by remember { mutableStateOf<FolderEntry?>(null) }
-    val liste = donnees<FolderListing?>(null, Domaines.MORCEAUX, chemin) { folder(chemin) }
+    val liste = donnees<FolderListing?>("dossier", null, Domaines.MORCEAUX, chemin) { folder(chemin) }
     val l = liste ?: return Chargement()
     if (l.folders.isEmpty() && l.tracks.isEmpty()) {
         BibliothequeVide(Icons.Rounded.FolderOpen, tr(R.string.empty_folder), tr(R.string.empty_folder_text))
@@ -390,7 +390,7 @@ fun EcranPlaylistIntelligente(type: SmartPlaylist) {
         SmartPlaylist.PLUS_ECOUTES, SmartPlaylist.JAMAIS_ECOUTES, SmartPlaylist.A_REDECOUVRIR -> Domaines.HISTORIQUE
         else -> Domaines.MORCEAUX
     }
-    val charges = donnees(emptyList<TrackInfo>(), domaines, type) { smartPlaylist(type) }
+    val charges = donnees("intelligente", emptyList<TrackInfo>(), domaines, type) { smartPlaylist(type) }
     val morceaux = charges.orEmpty()
     val titre = TITRES_INTELLIGENTS[type] ?: ""
     var menu by remember { mutableStateOf(false) }

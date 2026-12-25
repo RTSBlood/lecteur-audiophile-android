@@ -1,0 +1,40 @@
+# Banc d'essai sur l'ordinateur (voir README, « Tests »).
+#
+# Le cœur est lié à FFmpeg pour Android : `cargo test` n'y fonctionne pas.
+# Cette crate inclut par `#[path]` les vrais modules du cœur (moteur, rendu,
+# bibliothèque, paroles, API) et ne remplace que FFmpeg et les décodeurs par
+# des doublures. Elle n'est jamais livrée.
+[package]
+name = "essais"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "essais"
+path = "src/lib.rs"
+
+[dependencies]
+uniffi = "0.28.3"
+thiserror = "1.0"
+log = "0.4"
+parking_lot = "0.12"
+crossbeam-channel = "0.5"
+rusqlite = { version = "0.32", features = ["bundled"] }
+lofty = "0.21"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+lru = "0.12"
+walkdir = "2.5"
+unicode-normalization = "0.1"
+rand = "0.8"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Les essais du moteur se déroulent en temps réel.
+[profile.dev]
+opt-level = 2
+debug = 1
+
+[workspace]

@@ -13,6 +13,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import fr.audiophile.lecteur.core.ArtSize
 import fr.audiophile.lecteur.core.PlaybackStatus
 import fr.audiophile.lecteur.core.PlayerSnapshot
@@ -80,6 +81,7 @@ class RustPlayer(looper: Looper, private val onPause: () -> Unit) : SimpleBasePl
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_NEXT,
             Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+            Player.COMMAND_SET_MEDIA_ITEM,
             Player.COMMAND_SET_SHUFFLE_MODE,
             Player.COMMAND_SET_REPEAT_MODE,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -243,6 +245,31 @@ class RustPlayer(looper: Looper, private val onPause: () -> Unit) : SimpleBasePl
     }
 
     override fun handlePrepare(): ListenableFuture<*> = fait()
+
+    /**
+     * Élément choisi depuis Android Auto ou l'assistant, ou session à reprendre.
+     * La file, elle, reste celle du moteur.
+     */
+    override fun handleSetMediaItems(
+        mediaItems: MutableList<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<*> {
+        val id = mediaItems.firstOrNull()?.mediaId.orEmpty()
+        // Session à reprendre : le moteur l'a déjà restaurée.
+        if (id.isEmpty() || id == Catalogue.REPRISE) return fait()
+        // Media3 attend que la nouvelle file soit chargée : d'ici là, il
+        // croirait encore l'ancienne terminée et la relancerait.
+        val charge = SettableFuture.create<Unit>()
+        Moteur.commander {
+            try {
+                with(Catalogue) { jouer(id) }
+            } finally {
+                charge.set(Unit)
+            }
+        }
+        return charge
+    }
 
     override fun handleStop(): ListenableFuture<*> {
         onPause()

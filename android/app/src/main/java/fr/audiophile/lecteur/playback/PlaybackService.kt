@@ -5,14 +5,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
+import android.os.PowerManager
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import fr.audiophile.lecteur.Langue
 import fr.audiophile.lecteur.R
 import fr.audiophile.lecteur.core.PlaybackStatus
@@ -34,9 +42,11 @@ import kotlinx.coroutines.launch
  * Service de lecture au premier plan : MediaSession (notification avec
  * pochette et barre de progression, écran de verrouillage, AVRCP, boutons du
  * casque), focus audio avec atténuation, pause au débranchement du casque.
+ * [Catalogue] ouvre la bibliothèque à Android Auto et reprend la dernière
+ * session quand l'application a été fermée.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
     private companion object {
         /** Sauvegarde régulière de la position pendant la lecture (HyperOS
@@ -45,9 +55,12 @@ class PlaybackService : MediaSessionService() {
 
         /** Délai laissé à la lecture pour revenir après un appel. */
         const val REPRISE_MAX_MS = 5_000L
+
+        /** Démarré par le bouton du casque : délai pour commencer à jouer. */
+        const val DEMARRAGE_MAX_MS = 10_000L
     }
 
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
     private lateinit var player: RustPlayer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var audioManager: AudioManager
@@ -71,6 +84,17 @@ class PlaybackService : MediaSessionService() {
     private var attenue = false
     private var bruitEnregistre = false
     private var sauvegarde: Job? = null
+
+    /** La lecture a-t-elle commencé depuis la création du service ? */
+    private var aJoue = false
+
+    /** Le moteur se réveille moins souvent quand personne ne regarde. */
+    private val ecran = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val allume = intent.action == Intent.ACTION_SCREEN_ON
+            Moteur.commander { setScreenOn(allume) }
+        }
+    }
 
     private val bruyant = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -180,7 +204,7 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibrarySession.Builder(this, player, Catalogue(this, scope))
             .setSessionActivity(ouvrir)
             .build()
 
@@ -189,6 +213,15 @@ class PlaybackService : MediaSessionService() {
             .build()
         notifications.setSmallIcon(R.drawable.ic_notification)
         setMediaNotificationProvider(notifications)
+
+        ContextCompat.registerReceiver(
+            this,
+            ecran,
+            IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        val allume = getSystemService(PowerManager::class.java).isInteractive
+        Moteur.commander { setScreenOn(allume) }
 
         scope.launch {
             Moteur.etat.collect { s -> player.maj(s) }
@@ -206,6 +239,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun gererStatut(status: PlaybackStatus?) {
         val joue = enLecture(status)
+        if (joue) aJoue = true
         val jouait = enLecture(dernierStatut)
         dernierStatut = status
         // Lecture revenue, par la reprise prévue ou à la demande de
@@ -247,7 +281,47 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON && !aJoue) {
+            annoncerDemarrage()
+            scope.launch {
+                delay(DEMARRAGE_MAX_MS)
+                // Rien à jouer finalement (fichier disparu, carte SD retirée…).
+                if (!aJoue) {
+                    ServiceCompat.stopForeground(this@PlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /**
+     * Passe au premier plan sans attendre que la lecture commence : Android
+     * ferme de force l'application si un service démarré par le bouton du
+     * casque ne le fait pas en quelques secondes, et le moteur doit d'abord
+     * démarrer. La notification de lecture prend ensuite la place de celle-ci.
+     */
+    private fun annoncerDemarrage() {
+        val canal = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+        NotificationManagerCompat.from(this).createNotificationChannel(
+            NotificationChannelCompat.Builder(canal, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName(getString(R.string.canal_lecture))
+                .build()
+        )
+        val notification = NotificationCompat.Builder(this, canal)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.app_name))
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+        try {
+            ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, notification, type)
+        } catch (e: Exception) {
+            Log.w("PlaybackService", "premier plan refusé", e)
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!enLecture(Moteur.etat.value?.status) && !repriseApresPerte) {
@@ -259,6 +333,8 @@ class PlaybackService : MediaSessionService() {
         Moteur.sauverSession()
         // Le moteur survit au service.
         attenuer(false)
+        unregisterReceiver(ecran)
+        Moteur.commander { setScreenOn(true) }
         if (bruitEnregistre) {
             unregisterReceiver(bruyant)
             bruitEnregistre = false

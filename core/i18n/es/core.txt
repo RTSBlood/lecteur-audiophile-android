@@ -126,6 +126,7 @@ om_bitstream = Bitstream directo (IEC 61937)
 om_usb_bitperfect = Mezclador USB bit-perfect (Android 14+)
 om_exclusive = Exclusivo (MMAP), sin mezclador
 om_shared = Compartido (mezclador de Android)
+om_power_saving = Compartido, bajo consumo (pantalla apagada)
 
 # Preajustes del ecualizador
 eq_flat = Plano
