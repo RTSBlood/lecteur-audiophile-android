@@ -23,6 +23,7 @@ use crate::audio::format::{ContentKind, OutFormat, OutputConfig};
 use crate::audio::out::render::{DspParams, EqParams, GainSegment};
 use crate::audio::out::{create_driver, AoDriver, AoShared, OpenMode, OutputInfo};
 use crate::audio::quality;
+use crate::demux::StreamInfo;
 use crate::error::{CoreError, Result};
 use crate::platform::{
     AudioSettings, CrossfeedLevel, DeviceCaps, DsdMode, OutputContent, OutputKind, OutputRequest,
@@ -111,6 +112,35 @@ struct GainEntry {
     gain: f32,
 }
 
+/// Ce que l'inspecteur dit d'un morceau d'après son décodage.
+#[derive(Clone)]
+struct Decoded {
+    uid: u64,
+    info: StreamInfo,
+    layout: ChMap,
+    rate: u32,
+    kind: DecoderKind,
+    decoder: String,
+    gain: f32,
+    binaural: bool,
+}
+
+impl Decoded {
+    fn of(p: &TrackPipeline) -> Self {
+        let info = p.info.clone();
+        Decoded {
+            uid: p.entry.uid,
+            layout: p.last_frame_layout.clone().unwrap_or_else(|| info.channels.clone()),
+            rate: if p.last_frame_rate > 0 { p.last_frame_rate } else { info.sample_rate },
+            kind: p.decoder_kind(),
+            decoder: p.decoder_description(),
+            gain: p.gain(),
+            binaural: p.target().is_some_and(|t| t.binaural),
+            info,
+        }
+    }
+}
+
 pub struct Engine {
     rx: Receiver<Command>,
     /// Pour que la sortie puisse réveiller le moteur.
@@ -168,6 +198,9 @@ pub struct Engine {
     sleep: Option<Sleep>,
     sleep_fade: f32,
     audible_uid: Option<u64>,
+    /// Morceaux entièrement décodés dont la fin est encore dans le tampon :
+    /// l'inspecteur les décrit jusqu'à ce que le suivant s'entende.
+    decoded: Vec<Decoded>,
     listen: ListenCounter,
     last_passage: u64,
     binaural_wanted: bool,
@@ -274,6 +307,7 @@ impl Engine {
             sleep: None,
             sleep_fade: 1.0,
             audible_uid: None,
+            decoded: Vec::new(),
             listen: ListenCounter::default(),
             last_passage: 0,
             binaural_wanted: false,
@@ -1641,6 +1675,7 @@ impl Engine {
         self.xfade = None;
         self.carry = None;
         if let Some(p) = finished {
+            self.remember_decoded(&p);
             if let Err(e) = self.advance_after(p.entry.uid) {
                 self.report(&e);
             }
@@ -1715,6 +1750,7 @@ impl Engine {
             Ok(Some(PipeOut::Raw { data, .. })) => Ok(Produced::Bytes(self.adapt_raw(data))),
             Ok(None) => {
                 let finished = self.current.take().expect("pipeline courant");
+                self.remember_decoded(&finished);
                 self.advance_after(finished.entry.uid)?;
                 Ok(Produced::Nothing)
             }
@@ -2021,6 +2057,9 @@ impl Engine {
         if finished {
             if let Some(xf) = self.xfade.take() {
                 let mut incoming = xf.incoming;
+                if let Some(outgoing) = self.current.take() {
+                    self.remember_decoded(&outgoing);
+                }
                 if !xf.b.is_empty() {
                     self.carry = Some(PcmBlock {
                         data: xf.b.into_iter().collect(),
@@ -2031,7 +2070,7 @@ impl Engine {
                 if xf.b_eof && self.carry.is_none() && incoming.is_eof() {
                     // Morceau entrant plus court que le fondu.
                     let uid = incoming.entry.uid;
-                    self.current = None;
+                    self.remember_decoded(&incoming);
                     self.advance_after(uid)?;
                 } else {
                     incoming.decoder_changed = false;
@@ -2232,14 +2271,36 @@ impl Engine {
         }
     }
 
+    /// Retient un morceau dont le décodage se termine, et oublie ceux qui ne
+    /// sont plus dans le tampon.
+    fn remember_decoded(&mut self, p: &TrackPipeline) {
+        let d = Decoded::of(p);
+        let tl = self.shared.timeline.lock();
+        self.decoded.retain(|x| x.uid != d.uid && tl.iter().any(|s| s.uid == x.uid));
+        drop(tl);
+        self.decoded.push(d);
+    }
+
+    /// Le morceau entendu : encore en décodage, ou terminé mais pas encore
+    /// joué jusqu'au bout. À défaut (rien d'audible encore), celui qui commence.
+    fn audible_source(&self) -> Option<Decoded> {
+        let live = [self.current.as_ref(), self.xfade.as_ref().map(|x| &x.incoming)];
+        if let Some(uid) = self.audible_uid {
+            if let Some(p) = live.into_iter().flatten().find(|p| p.entry.uid == uid) {
+                return Some(Decoded::of(p));
+            }
+            if let Some(d) = self.decoded.iter().find(|d| d.uid == uid) {
+                // Le ReplayGain a pu changer depuis : son gain est celui du rendu.
+                let gain = self.gains.iter().find(|g| g.uid == uid).map_or(d.gain, |g| g.gain);
+                return Some(Decoded { gain, ..d.clone() });
+            }
+        }
+        self.current.as_ref().map(Decoded::of)
+    }
+
     fn build_signal(&self) -> Option<SignalPath> {
         let cfg = self.ao_cfg.as_ref()?;
-        let audible = self.audible_uid;
-        let p = [self.current.as_ref(), self.xfade.as_ref().map(|x| &x.incoming)]
-            .into_iter()
-            .flatten()
-            .find(|p| Some(p.entry.uid) == audible)
-            .or(self.current.as_ref())?;
+        let p = self.audible_source()?;
         let info = &p.info;
         let tier = quality::tier(info.lossless, info.bits, info.sample_rate, info.is_dsd);
 
@@ -2259,9 +2320,9 @@ impl Engine {
             details.push(format!("{} kb/s", info.bitrate / 1000));
         }
 
-        let src_layout = p.last_frame_layout.clone().unwrap_or_else(|| info.channels.clone());
-        let src_rate = if p.last_frame_rate > 0 { p.last_frame_rate } else { info.sample_rate };
-        let kind = p.decoder_kind();
+        let src_layout = &p.layout;
+        let src_rate = p.rate;
+        let kind = p.kind;
         let pcm = cfg.content == ContentKind::Pcm && kind != DecoderKind::Dop;
         let info_out = &self.out_info;
 
@@ -2290,7 +2351,7 @@ impl Engine {
             altering = true;
         }
         if pcm {
-            let g = p.gain();
+            let g = p.gain;
             if (g - 1.0).abs() > 1e-4 {
                 processing.push(format!("ReplayGain {}", rg_db(gain_to_db(g))));
                 altering = true;
@@ -2299,8 +2360,7 @@ impl Engine {
                 // Détaillé dans le bloc « Rééchantillonnage ».
                 altering = true;
             }
-            let target = p.target();
-            let binaural = target.map(|t| t.binaural).unwrap_or(false) && src_layout.num() > 2;
+            let binaural = p.binaural && src_layout.num() > 2;
             if binaural {
                 processing.push(crate::i18n::tf("sp_binaural", &[&src_layout.describe()]));
                 altering = true;
@@ -2445,7 +2505,7 @@ impl Engine {
             container: info.container.to_uppercase(),
             decoder_kind: kind,
             decoder_label: kind.label().to_string(),
-            decoder_name: p.decoder_description(),
+            decoder_name: p.decoder,
             processing,
             resampling,
             output_api: if info_out.api.is_empty() {

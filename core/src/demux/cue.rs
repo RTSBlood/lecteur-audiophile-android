@@ -28,6 +28,13 @@ pub struct CueSheet {
     pub tracks: Vec<CueTrack>,
 }
 
+/// Windows-1252, de 0x80 à 0x9F : seule plage où il diffère de Latin-1. Les
+/// cinq codes sans caractère sont laissés tels quels.
+const WINDOWS_1252: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', //
+    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+];
+
 /// Décode le texte : UTF-16 avec BOM (« Unicode » du Bloc-notes), UTF-8 (avec
 /// ou sans BOM), sinon Windows-1252/Latin-1.
 pub fn decode_text(bytes: &[u8]) -> String {
@@ -47,12 +54,7 @@ pub fn decode_text(bytes: &[u8]) -> String {
         Err(_) => b
             .iter()
             .map(|&c| match c {
-                0x80 => '€',
-                0x8C => 'Œ',
-                0x92 => '’',
-                0x9C => 'œ',
-                0x96 => '–',
-                0x97 => '—',
+                0x80..=0x9F => WINDOWS_1252[(c - 0x80) as usize],
                 c => c as char,
             })
             .collect(),
@@ -273,6 +275,15 @@ mod tests {
         assert_eq!(decode_text(&le), text);
         assert_eq!(decode_text(&be), text);
         assert_eq!(decode_text(&[0xFF, 0xFE, 0x41]), "");
+    }
+
+    #[test]
+    fn textes_windows_1252() {
+        assert_eq!(decode_text(b"\x93\xC9t\xE9\x94 \x85 \x91l\x92\x9Cil\x92"), "“Été” … ‘l’œil’");
+        assert_eq!(decode_text(b"\x8A\x8E\x9A\x9E\x9F \x80 \x99 \x95 \x96\x97"), "ŠŽšžŸ € ™ • –—");
+        // Une page de code entière, sans caractère de contrôle à l'écran.
+        let shown: Vec<u8> = (0x80..=0x9Fu8).filter(|b| ![0x81, 0x8D, 0x8F, 0x90, 0x9D].contains(b)).chain([0xE9]).collect();
+        assert!(!decode_text(&shown).chars().any(char::is_control));
     }
 
     #[test]

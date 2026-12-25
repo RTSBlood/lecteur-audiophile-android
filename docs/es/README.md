@@ -219,7 +219,7 @@ core/                           núcleo Rust (cdylib liblecteur_core.so)
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  compilations.rs  genres.rs  m3u.rs  tests.rs
+            artwork.rs  compilations.rs  genres.rs  greek.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 generador de los enlaces Kotlin (anfitrión)
 essais/                         banco de pruebas en el ordenador (no se distribuye)
@@ -490,6 +490,18 @@ El número de versión figura en `android/app/build.gradle.kts`
 en Ajustes › Acerca de.
 
 ## 5. Historial de versiones
+
+### 3.7.6 (código de versión 16) — inspector de la señal, letras, búsqueda en griego
+
+- **Ruta de la señal**: en los últimos segundos de una canción, el inspector sigue
+  describiendo la que se oye en lugar de la siguiente, y ya no queda vacío al final
+  de la cola.
+- **Letras y hojas .cue** guardadas en el antiguo formato de Windows: las comillas
+  tipográficas, los puntos suspensivos y los demás caracteres especiales se
+  muestran correctamente.
+- **Búsqueda**: los títulos griegos se encuentran con o sin acentos, también cuando
+  están escritos en mayúsculas.
+- **Primer inicio**: las carpetas elegidas se conservan al girar el teléfono.
 
 ### 3.7.5 (código de versión 15) — géneros reunidos, textos cortados o poco legibles
 

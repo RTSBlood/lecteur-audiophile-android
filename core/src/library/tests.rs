@@ -778,6 +778,33 @@ fn pochette_d_un_fichier_ouvert_hors_bibliotheque() {
 }
 
 #[test]
+fn grec_trouve_avec_ou_sans_accents() {
+    let e = Env::new();
+    let titles = ["Ελλάδα", "Μαΐου", "Προϋπόθεση", "ΔΡΟΜΟΣ", "Ο δρόμος", "Emilie"];
+    for (i, t) in titles.iter().enumerate() {
+        song(&e.m(&format!("{i}.flac")), t, 60 + i as u64);
+    }
+    e.scan();
+    let found = |q: &str| {
+        let mut v: Vec<String> = e.lib.search(q, 50).unwrap().tracks.into_iter().map(|t| t.title).collect();
+        v.sort();
+        v
+    };
+    for q in ["Ελλάδα", "ελλαδα", "ΕΛΛΑΔΑ", "ελλαδ", "έλλαδα"] {
+        assert_eq!(found(q), vec!["Ελλάδα"], "{q}");
+    }
+    assert_eq!(found("μαιου"), vec!["Μαΐου"]);
+    assert_eq!(found("προυποθεση"), vec!["Προϋπόθεση"]);
+    // Les capitales s'écrivent sans accent : les deux titres sont trouvés.
+    assert_eq!(found("δρομος"), vec!["ΔΡΟΜΟΣ", "Ο δρόμος"]);
+    assert_eq!(found("δρόμος"), vec!["ΔΡΟΜΟΣ", "Ο δρόμος"]);
+    // Plusieurs mots, et les autres écritures comme avant.
+    assert_eq!(found("ο δρομος"), vec!["Ο δρόμος"]);
+    assert_eq!(found("émilie"), vec!["Emilie"]);
+    assert!(found("ελλαδα emilie").is_empty());
+}
+
+#[test]
 fn genres_reunis_quelle_que_soit_l_ecriture() {
     crate::i18n::set_language("fr");
     let e = Env::new();

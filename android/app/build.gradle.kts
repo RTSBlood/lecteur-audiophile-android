@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Identique à `[workspace.package] version` du Cargo.toml racine.
-        versionCode = 15
-        versionName = "3.7.5"
+        versionCode = 16
+        versionName = "3.7.6"
         // Interface en anglais (par défaut), français et espagnol : seules ces
         // langues sont conservées (y compris dans les bibliothèques).
         resourceConfigurations += listOf("en", "fr", "es")

@@ -211,7 +211,7 @@ core/                           Rust core (cdylib liblecteur_core.so)
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  compilations.rs  genres.rs  m3u.rs  tests.rs
+            artwork.rs  compilations.rs  genres.rs  greek.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 Kotlin bindings generator (host)
 essais/                         test bench for the computer (not shipped)
@@ -461,6 +461,17 @@ The version number is in `android/app/build.gradle.kts` (`versionCode`,
 both stay identical and the version is shown in Settings › About.
 
 ## 5. Version history
+
+### 3.7.6 (version code 16) — signal inspector, lyrics, Greek search
+
+- **Signal path**: in the last seconds of a track, the inspector keeps describing
+  the track you hear instead of the next one, and is no longer empty at the end of
+  the queue.
+- **Lyrics and .cue sheets** saved in the old Windows format: curly quotes,
+  ellipses and other special characters are shown correctly.
+- **Search**: Greek titles are found with or without accents, also when they are
+  written in capitals.
+- **First launch**: the chosen folders are kept when the phone is rotated.
 
 ### 3.7.5 (version code 15) — genres gathered, cut-off or hard-to-read texts
 

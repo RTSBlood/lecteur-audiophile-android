@@ -221,7 +221,7 @@ core/                           cœur Rust (cdylib liblecteur_core.so)
     audio/out/mod.rs  aaudio.rs  null.rs  clock.rs  render.rs
     player/mod.rs  engine.rs  pipeline.rs  output.rs  queue.rs  listen.rs  tests.rs
     library/mod.rs  db.rs  models.rs  labels.rs  scanner.rs  scan_gate.rs  metadata.rs
-            artwork.rs  compilations.rs  genres.rs  m3u.rs  tests.rs
+            artwork.rs  compilations.rs  genres.rs  greek.rs  m3u.rs  tests.rs
     lyrics/mod.rs  lrc.rs  id3.rs
 uniffi-bindgen/                 générateur des liaisons Kotlin (hôte)
 essais/                         banc d'essai sur l'ordinateur (non livré)
@@ -491,6 +491,19 @@ Le numéro de version figure dans `android/app/build.gradle.kts`
 est affichée dans Réglages › À propos.
 
 ## 5. Historique des versions
+
+### 3.7.6 (code de version 16) — inspecteur du signal, paroles, recherche en grec
+
+- **Trajet du signal** : dans les dernières secondes d'un morceau, l'inspecteur
+  continue de décrire celui que vous entendez au lieu du suivant, et il n'est plus
+  vide à la fin de la file.
+- **Paroles et feuilles .cue** enregistrées dans l'ancien format de Windows : les
+  guillemets courbes, les points de suspension et les autres caractères spéciaux
+  s'affichent correctement.
+- **Recherche** : les titres grecs sont trouvés avec ou sans accents, y compris
+  quand ils sont écrits en capitales.
+- **Premier lancement** : les dossiers choisis sont gardés quand le téléphone
+  tourne.
 
 ### 3.7.5 (code de version 15) — genres réunis, textes coupés ou peu lisibles
 

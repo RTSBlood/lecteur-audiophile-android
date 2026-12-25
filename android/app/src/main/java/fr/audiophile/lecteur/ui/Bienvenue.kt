@@ -40,9 +40,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -73,15 +75,18 @@ private fun peutRedemander(ctx: Context): Boolean {
     return ActivityCompat.shouldShowRequestPermissionRationale(activite, permissionMusique())
 }
 
+private val SAUVEGARDE_DOSSIERS =
+    listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })
+
 @Composable
 fun Bienvenue(autorise: Boolean, onAutorise: () -> Unit, onTermine: () -> Unit) {
     val ctx = LocalContext.current
-    val dossiers = remember { mutableStateListOf<String>() }
-    var initialise by remember { mutableStateOf(false) }
-    if (!initialise) {
-        initialise = true
-        val defaut = dossierMusiqueParDefaut()
-        if (File(defaut).isDirectory) dossiers += defaut
+    // Gardés quand l'écran tourne, comme le reste de cette page.
+    val dossiers = rememberSaveable(saver = SAUVEGARDE_DOSSIERS) {
+        mutableStateListOf<String>().apply {
+            val defaut = dossierMusiqueParDefaut()
+            if (File(defaut).isDirectory) add(defaut)
+        }
     }
     // Après deux refus, Android n'affiche plus la demande : seuls les réglages
     // de l'application permettent encore d'accorder l'accès.

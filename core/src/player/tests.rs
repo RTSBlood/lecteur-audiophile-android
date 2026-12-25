@@ -736,6 +736,38 @@ fn trente_deux_bits_annonces_sans_exces() {
     assert_eq!(b.signal().quality, SignalQuality::BitPerfect);
 }
 
+/// La fin d'un morceau s'entend encore quand le suivant est déjà décodé.
+#[test]
+fn inspecteur_fidele_en_fin_de_morceau() {
+    let b = Bench::new();
+    b.play(&["bits=24;dur=4", "bits=16;dur=0.3", "bits=32;dur=4"]);
+    b.wait_position(1, 0.2);
+    let first = b.signal().source_details;
+    assert!(first.contains("24"), "{first}");
+    b.wait_position(1, LATE);
+    // Un réglage changé à ce moment refait l'inspecteur.
+    b.send(Command::SetVolume(0.5));
+    b.wait("volume pris en compte", |b| !b.signal().processing.is_empty());
+    assert_eq!(b.current(), Some(1));
+    assert_eq!(b.signal().source_details, first);
+    b.wait_position(3, 0.2);
+    assert!(b.signal().source_details.contains("32"));
+}
+
+/// De même à la fin de la file, et quand le morceau suivant rouvre la sortie.
+#[test]
+fn inspecteur_fidele_en_fin_de_file() {
+    let b = Bench::new();
+    b.play(&["bits=24;dur=4"]);
+    b.wait_position(1, LATE);
+    b.send(Command::SetVolume(0.5));
+    b.wait("volume pris en compte", |b| {
+        b.p.shared.state.read().signal.as_ref().is_some_and(|s| !s.processing.is_empty())
+    });
+    assert_eq!(b.current(), Some(1));
+    assert!(b.signal().source_details.contains("24"));
+}
+
 // ---------------------------------------------------------------- réveils du moteur, mode économe
 
 impl Bench {

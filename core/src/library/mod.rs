@@ -5,6 +5,7 @@ pub mod artwork;
 mod compilations;
 pub mod db;
 mod genres;
+mod greek;
 pub mod labels;
 mod m3u;
 pub mod metadata;
@@ -135,14 +136,20 @@ fn row_to_track(r: &Row) -> rusqlite::Result<(TrackInfo, PlayItem)> {
 /// Requête FTS5 sûre : chaque mot devient un préfixe entre guillemets.
 /// L'index découpe lui-même les mots et ignore les accents selon ses propres
 /// règles : les retirer ici rendrait introuvables le coréen, « が » ou « й »,
-/// dont le signe fait partie de la lettre.
+/// dont le signe fait partie de la lettre. Il garde en revanche les accents
+/// grecs : un mot grec est cherché sous toutes ses accentuations.
 fn fts_query(q: &str) -> Option<String> {
     let tokens: Vec<String> = q
         .split_whitespace()
         .filter(|w| w.chars().any(char::is_alphanumeric))
-        .map(|w| format!("\"{}\"*", w.replace('\0', "").replace('"', "\"\"")))
+        .map(|w| {
+            let forms = greek::forms(w).unwrap_or_else(|| vec![w.to_string()]);
+            let quoted: Vec<String> =
+                forms.iter().map(|f| format!("\"{}\"*", f.replace('\0', "").replace('"', "\"\""))).collect();
+            format!("({})", quoted.join(" OR "))
+        })
         .collect();
-    (!tokens.is_empty()).then(|| tokens.join(" "))
+    (!tokens.is_empty()).then(|| tokens.join(" AND "))
 }
 
 /// Réglage : dossiers choisis à lire malgré leur `.nomedia`, un par ligne.
